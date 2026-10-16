@@ -1,0 +1,1 @@
+- [Gemini APK Builder](gemini-apk-builder.md) — phone app should receive generated projects through Gemini MCP, produce APKs, and support Android installation.

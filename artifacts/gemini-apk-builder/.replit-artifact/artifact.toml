@@ -1,0 +1,24 @@
+kind = "mobile"
+previewPath = "/"
+title = "Gemini APK Builder"
+description = "A native Android companion that connects Gemini to a secure cloud MCP endpoint, receives app source projects, builds Android APKs remotely, and guides the user through downloading and installing them."
+version = "1.0.0"
+id = "artifacts/gemini-apk-builder"
+router = "expo-domain"
+
+[[services]]
+name = "expo"
+ensurePreviewReachable = "/status"
+paths = [ "/" ]
+localPort = 20130
+
+[services.development]
+run = "pnpm --filter @workspace/gemini-apk-builder run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/gemini-apk-builder", "run", "build" ]
+run = [ "pnpm", "--filter", "@workspace/gemini-apk-builder", "run", "serve" ]
+
+[services.env]
+PORT = "20130"
+BASE_PATH = "/"
