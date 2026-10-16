@@ -10,6 +10,10 @@ servers:
 tags:
   - name: health
     description: Health operations
+  - name: builds
+    description: Android APK build history and downloads
+  - name: mcp
+    description: Gemini MCP connection and protocol
 paths:
   /healthz:
     get:
@@ -24,7 +28,174 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+  /mcp/sessions:
+    post:
+      operationId: createMcpSession
+      tags: [mcp]
+      summary: Create a private Gemini MCP connection
+      description: Creates a random, revocable connection token for this installation.
+      responses:
+        "201":
+          description: MCP connection created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/McpSessionCreated"
+        "429":
+          description: Too many session requests
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /mcp/session:
+    get:
+      operationId: getMcpSession
+      tags: [mcp]
+      summary: Get the current MCP connection
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Current connection details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/McpSession"
+        "401":
+          description: Invalid or missing connection token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    delete:
+      operationId: deleteMcpSession
+      tags: [mcp]
+      summary: Revoke the current MCP connection
+      security:
+        - bearerAuth: []
+      responses:
+        "204":
+          description: Connection revoked
+        "401":
+          description: Invalid or missing connection token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /mcp/v1/{token}:
+    post:
+      operationId: callMcpEndpoint
+      tags: [mcp]
+      summary: Gemini Streamable HTTP MCP endpoint
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/McpProtocolRequest"
+      responses:
+        "200":
+          description: MCP JSON-RPC response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/McpProtocolResponse"
+        "202":
+          description: MCP notification accepted
+        "401":
+          description: Invalid MCP token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /builds:
+    get:
+      operationId: getBuilds
+      tags: [builds]
+      summary: List recent APK builds
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Recent builds
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/BuildSummary"
+        "401":
+          description: Invalid or missing connection token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /builds/{buildId}:
+    get:
+      operationId: getBuild
+      tags: [builds]
+      summary: Get one APK build
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: buildId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Build status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BuildSummary"
+        "404":
+          description: Build not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /builds/{buildId}/apk:
+    get:
+      operationId: downloadBuildApk
+      tags: [builds]
+      summary: Download a completed APK
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: buildId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Android package file
+          content:
+            application/vnd.android.package-archive:
+              schema:
+                type: string
+                format: binary
+        "404":
+          description: APK not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
   schemas:
     HealthStatus:
       type: object
@@ -33,4 +204,109 @@ components:
           type: string
       required:
         - status
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+      required: [error]
+    McpSession:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        endpoint:
+          type: string
+          format: uri
+        supportedFrameworks:
+          type: array
+          items:
+            type: string
+        createdAt:
+          type: string
+          format: date-time
+      required: [id, endpoint, supportedFrameworks, createdAt]
+    McpSessionCreated:
+      allOf:
+        - $ref: "#/components/schemas/McpSession"
+        - type: object
+          properties:
+            token:
+              type: string
+          required: [token]
+    BuildSummary:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        applicationId:
+          type: string
+        framework:
+          type: string
+        status:
+          type: string
+          enum: [queued, building, succeeded, failed]
+        progress:
+          type: string
+        errorMessage:
+          type: ["string", "null"]
+        fileCount:
+          type: integer
+        apkAvailable:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - name
+        - applicationId
+        - framework
+        - status
+        - progress
+        - errorMessage
+        - fileCount
+        - apkAvailable
+        - createdAt
+        - updatedAt
+    McpProtocolRequest:
+      type: object
+      additionalProperties: true
+      properties:
+        jsonrpc:
+          type: string
+        method:
+          type: string
+        id:
+          oneOf:
+            - type: string
+            - type: integer
+        params:
+          type: object
+          additionalProperties: true
+      required: [jsonrpc, method]
+    McpProtocolResponse:
+      type: object
+      additionalProperties: true
+      properties:
+        jsonrpc:
+          type: string
+        id:
+          oneOf:
+            - type: string
+            - type: integer
+        result:
+          type: object
+          additionalProperties: true
+        error:
+          type: object
+          additionalProperties: true
+      required: [jsonrpc]
 

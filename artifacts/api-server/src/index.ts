@@ -1,5 +1,6 @@
 import app from "./app";
 import { logger } from "./lib/logger";
+import { resumeInterruptedBuilds } from "./lib/native-android-builder";
 
 const rawPort = process.env["PORT"];
 
@@ -22,4 +23,7 @@ app.listen(port, (err) => {
   }
 
   logger.info({ port }, "Server listening");
+  void resumeInterruptedBuilds().catch((error) => {
+    logger.error({ err: error }, "Could not resume queued APK builds");
+  });
 });
