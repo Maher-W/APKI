@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import {
+  ActivityIndicator,
+  Alert,
   Platform,
   Pressable,
   ScrollView,
@@ -12,7 +14,15 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
+import { useQueryClient } from '@tanstack/react-query';
+import {
+  getGetMcpSessionQueryKey,
+  useCreateMcpSession,
+  useDeleteMcpSession,
+  useGetMcpSession,
+} from '@workspace/api-client-react';
 import { useColors } from '@/hooks/useColors';
+import { useMcpSessionToken } from '@/contexts/McpSessionContext';
 
 const steps = [
   {
@@ -25,27 +35,89 @@ const steps = [
     number: '2',
     title: 'Add it in Gemini',
     detail:
-      'In Gemini, add a remote MCP server and use the published address. The server will provide the tools Gemini needs to submit an app project.',
+      'In Gemini, add a remote MCP server and paste the HTTPS address below. The server gives Gemini tools to submit an Android project.',
   },
   {
     number: '3',
     title: 'Ask Gemini to build',
     detail:
-      'Gemini sends the project to the cloud build worker. Build results will appear in the Builds tab when that worker is connected.',
+      'Ask Gemini for a native Android Kotlin or Java app. It sends source files to the cloud builder; APKs appear in Builds.',
   },
 ];
 
 export default function GeminiScreen() {
   const colors = useColors();
+  const queryClient = useQueryClient();
+  const { token, loading: tokenLoading, storageError, setToken } = useMcpSessionToken();
   const [copied, setCopied] = useState(false);
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const createSession = useCreateMcpSession();
+  const deleteSession = useDeleteMcpSession();
+  const sessionQuery = useGetMcpSession({
+    query: {
+      queryKey: getGetMcpSessionQueryKey(),
+      enabled: Boolean(token),
+      retry: false,
+    },
+  });
 
-  const endpointPattern = 'https://<published-domain>/api/mcp';
+  const endpoint = sessionQuery.data?.endpoint;
+  const connected = Boolean(token && endpoint?.startsWith('https://'));
 
-  async function copyEndpointPattern() {
-    await Clipboard.setStringAsync(endpointPattern);
+  async function connectGemini() {
+    setActionMessage(null);
+    try {
+      const created = await createSession.mutateAsync();
+      await setToken(created.token);
+      await queryClient.invalidateQueries();
+      setActionMessage('Secure HTTPS connection created. Copy the address into Gemini MCP.');
+    } catch (error) {
+      setActionMessage(
+        error instanceof Error ? error.message : 'Could not create the connection. Check that the API server is running.',
+      );
+    }
+  }
+
+  async function copyEndpoint() {
+    if (!endpoint || !endpoint.startsWith('https://')) {
+      setActionMessage('The server did not return an HTTPS address. Do not add an HTTP address to Gemini.');
+      return;
+    }
+    await Clipboard.setStringAsync(endpoint);
     await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     setCopied(true);
-    setTimeout(() => setCopied(false), 2200);
+    setActionMessage('HTTPS address copied. Keep it private: it contains your connection token.');
+    setTimeout(() => setCopied(false), 2400);
+  }
+
+  async function disconnect() {
+    if (Platform.OS === 'web') {
+      const confirmed = window.confirm('Revoke this Gemini connection? Gemini will no longer be able to submit builds.');
+      if (!confirmed) return;
+      await revokeConnection();
+      return;
+    }
+    Alert.alert(
+      'Revoke Gemini connection?',
+      'Gemini will no longer be able to submit builds using this address.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Revoke', style: 'destructive', onPress: () => void revokeConnection() },
+      ],
+    );
+  }
+
+  async function revokeConnection() {
+    try {
+      await deleteSession.mutateAsync();
+      await setToken(null);
+      await queryClient.clear();
+      setActionMessage('Connection revoked. Create a new one to reconnect Gemini.');
+    } catch (error) {
+      setActionMessage(
+        error instanceof Error ? error.message : 'Could not revoke the server connection. Keep the endpoint private.',
+      );
+    }
   }
 
   return (
@@ -76,8 +148,8 @@ export default function GeminiScreen() {
             Link Gemini to your build pipeline.
           </Text>
           <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>
-            Gemini needs a public HTTPS MCP endpoint. The endpoint and cloud
-            Android build worker are not live yet.
+            The phone is the control panel. Gemini connects over HTTPS to the
+            Replit server, which receives source files and builds the APK.
           </Text>
         </View>
 
@@ -88,43 +160,111 @@ export default function GeminiScreen() {
           ]}
         >
           <View style={styles.statusTop}>
-            <View style={[styles.statusDot, { backgroundColor: '#D58A28' }]} />
+            <View
+              style={[
+                styles.statusDot,
+                { backgroundColor: connected ? colors.primary : colors.mutedForeground },
+              ]}
+            />
             <Text style={[styles.statusTitle, { color: colors.foreground }]}>
-              Cloud server not connected
+              {tokenLoading
+                ? 'Checking saved connection'
+                : connected
+                  ? 'Secure HTTPS connection ready'
+                  : token
+                    ? 'Connection needs attention'
+                    : 'Gemini is not connected yet'}
             </Text>
           </View>
           <Text style={[styles.statusDetail, { color: colors.mutedForeground }]}>
-            This is the address format the published MCP service will use. It
-            cannot be added to Gemini until the service is deployed.
+            {connected
+              ? 'Paste this exact URL into Gemini’s remote MCP server settings.'
+              : 'Create a private connection. The server must be running; publish it later for a stable always-on URL.'}
           </Text>
           <View style={[styles.endpointBox, { backgroundColor: colors.muted }]}>
             <Text
               selectable
               style={[styles.endpointText, { color: colors.foreground }]}
             >
-              {endpointPattern}
+              {endpoint ?? (token ? 'Checking secure HTTPS address…' : 'Create a connection to get your HTTPS address')}
             </Text>
+            {connected ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Copy HTTPS MCP address"
+                testID="copy-endpoint"
+                onPress={copyEndpoint}
+                style={({ pressed }) => [
+                  styles.copyButton,
+                  { backgroundColor: colors.card },
+                  pressed && styles.pressed,
+                ]}
+              >
+                <MaterialCommunityIcons
+                  name={copied ? 'check' : 'content-copy'}
+                  size={18}
+                  color={colors.primary}
+                />
+              </Pressable>
+            ) : null}
+          </View>
+          {tokenLoading || (token && sessionQuery.isLoading) ? (
+            <ActivityIndicator color={colors.primary} />
+          ) : connected ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Copy endpoint pattern"
-              testID="copy-endpoint"
-              onPress={copyEndpointPattern}
+              testID="revoke-mcp-connection"
+              onPress={disconnect}
+              disabled={deleteSession.isPending}
               style={({ pressed }) => [
-                styles.copyButton,
-                { backgroundColor: colors.card },
+                styles.actionButton,
+                { borderColor: colors.border },
                 pressed && styles.pressed,
               ]}
             >
-              <MaterialCommunityIcons
-                name={copied ? 'check' : 'content-copy'}
-                size={18}
-                color={colors.primary}
-              />
+              {deleteSession.isPending ? (
+                <ActivityIndicator color={colors.primary} />
+              ) : (
+                <Text style={[styles.actionButtonText, { color: colors.foreground }]}>
+                  Revoke connection
+                </Text>
+              )}
             </Pressable>
-          </View>
-          {copied ? (
-            <Text style={[styles.copiedMessage, { color: colors.primary }]}>
-              Endpoint pattern copied
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              testID="create-mcp-connection"
+              onPress={connectGemini}
+              disabled={createSession.isPending || tokenLoading}
+              style={({ pressed }) => [
+                styles.actionButton,
+                { backgroundColor: colors.primary },
+                pressed && styles.pressed,
+              ]}
+            >
+              {createSession.isPending ? (
+                <ActivityIndicator color={colors.primaryForeground} />
+              ) : (
+                <Text style={[styles.actionButtonText, { color: colors.primaryForeground }]}>
+                  {token ? 'Create a new connection' : 'Create secure HTTPS connection'}
+                </Text>
+              )}
+            </Pressable>
+          )}
+          {storageError || actionMessage || sessionQuery.isError ? (
+            <Text
+              style={[
+                styles.copiedMessage,
+                {
+                  color: storageError || sessionQuery.isError
+                    ? colors.destructive
+                    : colors.primary,
+                },
+              ]}
+            >
+              {storageError ??
+                actionMessage ??
+                'The saved connection token was rejected. Create a new connection.'}
             </Text>
           ) : null}
         </View>
@@ -134,7 +274,7 @@ export default function GeminiScreen() {
             How connection works
           </Text>
           <Text style={[styles.sectionSubtitle, { color: colors.mutedForeground }]}>
-            The phone is the control panel, not the server.
+            Kotlin and Java Android apps are supported first. Flutter and Expo projects are not supported yet.
           </Text>
         </View>
 
@@ -183,8 +323,7 @@ export default function GeminiScreen() {
             color={colors.primary}
           />
           <Text style={[styles.securityText, { color: colors.secondaryForeground }]}>
-            Keep the MCP endpoint protected. Anyone with access to an exposed
-            build tool could submit projects to your service.
+            The URL contains a private access token. Anyone who gets it can submit builds, so share it only with Gemini.
           </Text>
         </View>
       </ScrollView>
@@ -210,6 +349,8 @@ const styles = StyleSheet.create({
   endpointText: { flex: 1, fontSize: 12, fontFamily: 'monospace' },
   copyButton: { height: 38, width: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   copiedMessage: { fontSize: 12, fontWeight: '600', marginTop: -5 },
+  actionButton: { minHeight: 44, borderRadius: 14, borderWidth: 1, paddingHorizontal: 15, alignItems: 'center', justifyContent: 'center' },
+  actionButtonText: { fontSize: 13, fontWeight: '700' },
   stepsHeading: { gap: 5, marginTop: 2 },
   sectionTitle: { fontSize: 18, fontWeight: '700' },
   sectionSubtitle: { fontSize: 12 },

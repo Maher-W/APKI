@@ -11,7 +11,14 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import {
+  getGetBuildsQueryKey,
+  getGetMcpSessionQueryKey,
+  useGetBuilds,
+  useGetMcpSession,
+} from '@workspace/api-client-react';
 import { useColors } from '@/hooks/useColors';
+import { useMcpSessionToken } from '@/contexts/McpSessionContext';
 
 function SectionTitle({ title, detail }: { title: string; detail?: string }) {
   const colors = useColors();
@@ -32,6 +39,19 @@ function SectionTitle({ title, detail }: { title: string; detail?: string }) {
 export default function HomeScreen() {
   const colors = useColors();
   const router = useRouter();
+  const { token, loading: tokenLoading } = useMcpSessionToken();
+  const sessionQuery = useGetMcpSession({
+    query: {
+      queryKey: getGetMcpSessionQueryKey(),
+      enabled: Boolean(token),
+      retry: false,
+    },
+  });
+  const buildsQuery = useGetBuilds({
+    query: { queryKey: getGetBuildsQueryKey(), enabled: Boolean(token) },
+  });
+  const connected = Boolean(sessionQuery.data?.endpoint.startsWith('https://'));
+  const latestBuild = buildsQuery.data?.[0];
 
   return (
     <SafeAreaView
@@ -60,9 +80,20 @@ export default function HomeScreen() {
             </Text>
           </View>
           <View style={[styles.environmentPill, { backgroundColor: colors.muted }]}>
-            <View style={[styles.smallDot, { backgroundColor: '#D58A28' }]} />
+            <View
+              style={[
+                styles.smallDot,
+                {
+                  backgroundColor: connected
+                    ? colors.primary
+                    : sessionQuery.isError
+                      ? colors.destructive
+                      : colors.mutedForeground,
+                },
+              ]}
+            />
             <Text style={[styles.environmentText, { color: colors.mutedForeground }]}>
-              SETUP
+              {tokenLoading ? 'CHECKING' : connected ? 'HTTPS LIVE' : sessionQuery.isError ? 'OFFLINE' : 'SETUP'}
             </Text>
           </View>
         </View>
@@ -102,7 +133,7 @@ export default function HomeScreen() {
             <PipelineStep number="03" title="Install APK" />
           </View>
           <Text style={styles.pipelineFootnote}>
-            Cloud endpoint and build worker need setup before builds can run.
+            Current format: native Android Kotlin and Java. The server builds APKs in the cloud.
           </Text>
         </View>
 
@@ -129,7 +160,9 @@ export default function HomeScreen() {
               Set up the Gemini MCP
             </Text>
             <Text style={[styles.connectDetail, { color: colors.mutedForeground }]}>
-              Learn how the secure cloud connection works
+              {connected
+                ? 'Your secure HTTPS Gemini endpoint is ready'
+                : 'Create a secure HTTPS endpoint for Gemini'}
             </Text>
           </View>
           <MaterialCommunityIcons
@@ -150,28 +183,53 @@ export default function HomeScreen() {
             <Text style={[styles.link, { color: colors.primary }]}>View all</Text>
           </Pressable>
         </View>
-        <View
-          style={[
-            styles.emptyBuildCard,
-            { backgroundColor: colors.card, borderColor: colors.border },
-          ]}
-        >
-          <View style={[styles.emptyIcon, { backgroundColor: colors.muted }]}>
-            <MaterialCommunityIcons
-              name="package-variant-closed"
-              size={22}
-              color={colors.mutedForeground}
-            />
+        {latestBuild ? (
+          <View
+            style={[
+              styles.emptyBuildCard,
+              { backgroundColor: colors.card, borderColor: colors.border },
+            ]}
+          >
+            <View style={[styles.emptyIcon, { backgroundColor: colors.muted }]}>
+              <MaterialCommunityIcons
+                name={latestBuild.status === 'succeeded' ? 'check-circle-outline' : 'package-variant-closed'}
+                size={22}
+                color={latestBuild.status === 'failed' ? colors.destructive : colors.primary}
+              />
+            </View>
+            <View style={styles.emptyCopy}>
+              <Text style={[styles.emptyTitle, { color: colors.foreground }]} numberOfLines={1}>
+                {latestBuild.name}
+              </Text>
+              <Text style={[styles.emptyText, { color: colors.mutedForeground }]} numberOfLines={1}>
+                {latestBuild.progress}
+              </Text>
+            </View>
           </View>
-          <View style={styles.emptyCopy}>
-            <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
-              No APKs yet
-            </Text>
-            <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>
-              Finished builds will show up here.
-            </Text>
+        ) : (
+          <View
+            style={[
+              styles.emptyBuildCard,
+              { backgroundColor: colors.card, borderColor: colors.border },
+            ]}
+          >
+            <View style={[styles.emptyIcon, { backgroundColor: colors.muted }]}>
+              <MaterialCommunityIcons
+                name="package-variant-closed"
+                size={22}
+                color={colors.mutedForeground}
+              />
+            </View>
+            <View style={styles.emptyCopy}>
+              <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
+                {buildsQuery.isLoading ? 'Loading builds…' : 'No APKs yet'}
+              </Text>
+              <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>
+                {connected ? 'Finished builds will show up here.' : 'Connect Gemini to send your first app project.'}
+              </Text>
+            </View>
           </View>
-        </View>
+        )}
 
         <View style={[styles.notice, { backgroundColor: colors.secondary }]}>
           <MaterialCommunityIcons

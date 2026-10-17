@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createWriteStream } from "node:fs";
-import { chmod, copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -47,7 +47,7 @@ async function ensureAndroidCli() {
   }
   await pipeline(response.body, createWriteStream(temporaryPath));
   const downloaded = await stat(temporaryPath);
-  if (downloaded.size < 10_000_000 || downloaded.size > 250_000_000) {
+  if (downloaded.size < 1_000_000 || downloaded.size > 250_000_000) {
     await rm(temporaryPath, { force: true });
     throw new Error("The Android CLI download had an unexpected size.");
   }
