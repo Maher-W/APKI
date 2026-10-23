@@ -17,13 +17,14 @@ import * as SplashScreen from 'expo-splash-screen';
 import { setAuthTokenGetter, setBaseUrl } from '@workspace/api-client-react';
 import * as SecureStore from 'expo-secure-store';
 import {
+  getDefaultApiBaseUrl,
   MCP_TOKEN_KEY,
   McpSessionProvider,
 } from '@/contexts/McpSessionContext';
 
 // Prevent the splash screen from auto-hiding before asset loading is complete.
 SplashScreen.preventAutoHideAsync();
-setBaseUrl(`https://${process.env.EXPO_PUBLIC_DOMAIN}`);
+setBaseUrl(getDefaultApiBaseUrl() || null);
 setAuthTokenGetter(() => SecureStore.getItemAsync(MCP_TOKEN_KEY));
 
 const queryClient = new QueryClient();

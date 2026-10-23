@@ -6,21 +6,24 @@ import * as IntentLauncher from "expo-intent-launcher";
 const APK_MIME_TYPE = "application/vnd.android.package-archive";
 const FLAG_GRANT_READ_URI_PERMISSION = 1;
 
-export async function downloadAndOpenApk(buildId: string, token: string) {
+export async function downloadAndOpenApk(
+  buildId: string,
+  token: string,
+  serverUrl: string,
+) {
   if (Platform.OS !== "android") {
     throw new Error("APK installation is available only on an Android phone.");
   }
 
-  const domain = process.env.EXPO_PUBLIC_DOMAIN;
   const cacheDirectory = FileSystem.cacheDirectory;
-  if (!domain || !cacheDirectory) {
+  if (!serverUrl || !cacheDirectory) {
     throw new Error("The API address or device download folder is unavailable.");
   }
 
   const localUri = `${cacheDirectory}${buildId}.apk`;
   await FileSystem.deleteAsync(localUri, { idempotent: true });
   const download = await FileSystem.downloadAsync(
-    `https://${domain}${getDownloadBuildApkUrl(buildId)}`,
+    new URL(getDownloadBuildApkUrl(buildId), `${serverUrl}/`).toString(),
     localUri,
     { headers: { Authorization: `Bearer ${token}` } },
   );

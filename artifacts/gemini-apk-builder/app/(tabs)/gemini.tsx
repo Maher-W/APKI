@@ -8,6 +8,7 @@ import {
   StatusBar,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -48,9 +49,18 @@ const steps = [
 export default function GeminiScreen() {
   const colors = useColors();
   const queryClient = useQueryClient();
-  const { token, loading: tokenLoading, storageError, setToken } = useMcpSessionToken();
+  const {
+    token,
+    serverUrl,
+    loading: tokenLoading,
+    storageError,
+    setToken,
+    setServerUrl,
+  } = useMcpSessionToken();
   const [copied, setCopied] = useState(false);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [serverMessage, setServerMessage] = useState<string | null>(null);
+  const [serverSaving, setServerSaving] = useState(false);
   const createSession = useCreateMcpSession();
   const deleteSession = useDeleteMcpSession();
   const sessionQuery = useGetMcpSession({
@@ -63,6 +73,22 @@ export default function GeminiScreen() {
 
   const endpoint = sessionQuery.data?.endpoint;
   const connected = Boolean(token && endpoint?.startsWith('https://'));
+
+  async function saveServerAddress(value: string) {
+    setServerSaving(true);
+    setServerMessage(null);
+    try {
+      await setServerUrl(value);
+      queryClient.clear();
+      setServerMessage('Server address saved. Create a new Gemini connection on this server.');
+    } catch (error) {
+      setServerMessage(
+        error instanceof Error ? error.message : 'Could not save the server address.',
+      );
+    } finally {
+      setServerSaving(false);
+    }
+  }
 
   async function connectGemini() {
     setActionMessage(null);
@@ -148,10 +174,19 @@ export default function GeminiScreen() {
             Link Gemini to your build pipeline.
           </Text>
           <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>
-            The phone is the control panel. Gemini connects over HTTPS to the
-            Replit server, which receives source files and builds the APK.
+            The phone is the control panel. Gemini connects over HTTPS to your
+            configured server, which receives source files and builds the APK.
           </Text>
         </View>
+
+        <ServerAddressCard
+          key={serverUrl}
+          serverUrl={serverUrl}
+          disabled={Boolean(token) || tokenLoading}
+          saving={serverSaving}
+          message={serverMessage}
+          onSave={saveServerAddress}
+        />
 
         <View
           style={[
@@ -179,7 +214,7 @@ export default function GeminiScreen() {
           <Text style={[styles.statusDetail, { color: colors.mutedForeground }]}>
             {connected
               ? 'Paste this exact URL into Gemini’s remote MCP server settings.'
-              : 'Create a private connection. The server must be running; publish it later for a stable always-on URL.'}
+              : 'Create a private connection after setting the public HTTPS server you want Gemini to use.'}
           </Text>
           <View style={[styles.endpointBox, { backgroundColor: colors.muted }]}>
             <Text
@@ -331,11 +366,99 @@ export default function GeminiScreen() {
   );
 }
 
+function ServerAddressCard({
+  serverUrl,
+  disabled,
+  saving,
+  message,
+  onSave,
+}: {
+  serverUrl: string;
+  disabled: boolean;
+  saving: boolean;
+  message: string | null;
+  onSave: (value: string) => Promise<void>;
+}) {
+  const colors = useColors();
+  const [draft, setDraft] = useState(serverUrl);
+
+  return (
+    <View style={[styles.serverCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+      <View style={styles.serverHeading}>
+        <MaterialCommunityIcons name="server-network" size={21} color={colors.primary} />
+        <Text style={[styles.serverTitle, { color: colors.foreground }]}>Build server</Text>
+      </View>
+      <Text style={[styles.serverHelp, { color: colors.mutedForeground }]}>
+        Enter the public HTTPS origin. The app adds /api automatically. Example: https://builder.example.com
+      </Text>
+      <TextInput
+        accessibilityLabel="Build server HTTPS address"
+        testID="build-server-url"
+        value={draft}
+        onChangeText={setDraft}
+        editable={!disabled && !saving}
+        autoCapitalize="none"
+        autoCorrect={false}
+        keyboardType="url"
+        placeholder="https://builder.example.com"
+        placeholderTextColor={colors.mutedForeground}
+        selectTextOnFocus
+        style={[
+          styles.serverInput,
+          {
+            color: colors.foreground,
+            backgroundColor: colors.muted,
+            borderColor: colors.border,
+          },
+          disabled && styles.serverInputDisabled,
+        ]}
+      />
+      {disabled ? (
+        <Text style={[styles.serverHelp, { color: colors.mutedForeground }]}>
+          Revoke the current Gemini connection before switching servers.
+        </Text>
+      ) : (
+        <Pressable
+          accessibilityRole="button"
+          testID="save-build-server"
+          onPress={() => void onSave(draft)}
+          disabled={saving || !draft.trim()}
+          style={({ pressed }) => [
+            styles.serverSaveButton,
+            { backgroundColor: colors.secondary },
+            (pressed || saving) && styles.pressed,
+          ]}
+        >
+          {saving ? (
+            <ActivityIndicator size="small" color={colors.primary} />
+          ) : (
+            <Text style={[styles.serverSaveText, { color: colors.primary }]}>
+              Save server address
+            </Text>
+          )}
+        </Pressable>
+      )}
+      {message ? (
+        <Text style={[styles.serverMessage, { color: colors.primary }]}>{message}</Text>
+      ) : null}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   safeArea: { flex: 1 },
   content: { paddingHorizontal: 22, paddingBottom: 28, gap: 23 },
   webContent: { paddingTop: 67, paddingBottom: 34, maxWidth: 600, width: '100%', alignSelf: 'center' },
   header: { paddingTop: 10, gap: 9 },
+  serverCard: { borderWidth: 1, borderRadius: 22, padding: 16, gap: 10 },
+  serverHeading: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+  serverTitle: { fontSize: 14, fontWeight: '700' },
+  serverHelp: { fontSize: 12, lineHeight: 18 },
+  serverInput: { minHeight: 46, borderWidth: 1, borderRadius: 13, paddingHorizontal: 12, fontSize: 13 },
+  serverInputDisabled: { opacity: 0.6 },
+  serverSaveButton: { minHeight: 42, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
+  serverSaveText: { fontSize: 13, fontWeight: '700' },
+  serverMessage: { fontSize: 12, fontWeight: '600' },
   heroIcon: { width: 58, height: 58, borderRadius: 21, alignItems: 'center', justifyContent: 'center', marginBottom: 5 },
   eyebrow: { fontSize: 11, fontWeight: '800', letterSpacing: 1.15 },
   title: { fontSize: 30, lineHeight: 36, fontWeight: '700', letterSpacing: -0.6 },

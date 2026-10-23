@@ -21,6 +21,31 @@ const APPLICATION_ID_PATTERN = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/;
 const SOURCE_LIMIT_BYTES = 3 * 1024 * 1024;
 const SOURCE_LIMIT_FILES = 50;
 
+function configuredPublicHost() {
+  const configuredUrl = process.env.PUBLIC_BASE_URL?.trim();
+  if (!configuredUrl) return null;
+
+  let url: URL;
+  try {
+    url = new URL(configuredUrl);
+  } catch {
+    throw new Error("PUBLIC_BASE_URL must be a complete HTTPS origin, such as https://builder.example.com.");
+  }
+  if (
+    url.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error("PUBLIC_BASE_URL must be an HTTPS origin without a path.");
+  }
+  return url.origin;
+}
+
+const publicBaseUrl = configuredPublicHost();
+
 type BuildInput = {
   name: string;
   applicationId: string;
@@ -28,6 +53,7 @@ type BuildInput = {
 };
 
 function publicHost(request: Request) {
+  if (publicBaseUrl) return publicBaseUrl;
   const forwardedHost = request.get("x-forwarded-host")?.split(",")[0]?.trim();
   const host = forwardedHost || request.get("host");
   if (!host || !/^[A-Za-z0-9.-]+(?::\d{1,5})?$/.test(host)) {

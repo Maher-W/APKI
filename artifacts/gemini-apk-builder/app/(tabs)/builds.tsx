@@ -21,7 +21,7 @@ import { downloadAndOpenApk } from "@/lib/apk-installer";
 export default function BuildsScreen() {
   const colors = useColors();
   const router = useRouter();
-  const { token, loading: tokenLoading } = useMcpSessionToken();
+  const { token, serverUrl, loading: tokenLoading } = useMcpSessionToken();
   const buildsQuery = useGetBuilds({
     query: {
       queryKey: getGetBuildsQueryKey(),
@@ -40,7 +40,7 @@ export default function BuildsScreen() {
     setInstallingId(buildId);
     setNotice(null);
     try {
-      await downloadAndOpenApk(buildId, token);
+      await downloadAndOpenApk(buildId, token, serverUrl);
       setNotice("Android’s installer opened. Review and confirm the installation there.");
     } catch (error) {
       const message =
