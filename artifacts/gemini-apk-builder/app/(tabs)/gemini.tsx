@@ -52,7 +52,11 @@ const steps = [
 ];
 
 function errorText(error: unknown, fallback: string) {
-  return error instanceof Error ? error.message : fallback;
+  if (!(error instanceof Error)) return fallback;
+  if (/fetch failed|network request failed|UnknownHost|timed? ?out/i.test(error.message)) {
+    return 'The server could not be reached. Check your internet connection and that the server is running.';
+  }
+  return error.message;
 }
 
 async function copy(value: string) {
@@ -333,8 +337,17 @@ function ServerCard({ disabled }: { disabled: boolean }) {
     setMessage(null);
     try {
       const origin = normalizeApiBaseUrl(urlDraft);
-      const response = await fetch(`${origin}/api/server-info`);
-      const info = response.ok ? ((await response.json()) as { name?: string; version?: string; requiresServerKey?: boolean }) : null;
+      let response: Response;
+      try {
+        response = await fetch(`${origin}/api/server-info`);
+      } catch {
+        throw new Error(
+          `Could not reach ${origin}. Check the address, that the server is running, and that the domain points to it.`,
+        );
+      }
+      const info = response.ok
+        ? ((await response.json().catch(() => null)) as { name?: string; version?: string; requiresServerKey?: boolean } | null)
+        : null;
       if (!info || info.name !== 'Gemini APK Builder') {
         throw new Error(`No APK Builder server answered at ${origin} (HTTP ${response.status}).`);
       }
@@ -345,12 +358,7 @@ function ServerCard({ disabled }: { disabled: boolean }) {
       queryClient.clear();
       setMessage({ text: `Server found (version ${info.version}). Now connect this phone.`, ok: true });
     } catch (error) {
-      setMessage({
-        text: error instanceof Error && error.message !== 'Network request failed'
-          ? error.message
-          : 'The server could not be reached. Check the address and that the server is running.',
-        ok: false,
-      });
+      setMessage({ text: errorText(error, 'Could not check the server.'), ok: false });
     } finally {
       setSaving(false);
     }
