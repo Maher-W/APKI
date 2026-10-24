@@ -9,6 +9,7 @@ mkdir -p "$OUTPUT_DIR"
 
 git -C "$ROOT_DIR" archive --format=tar.gz --prefix=gemini-apk-builder-server/ \
   -o "$OUTPUT_DIR/gemini-apk-builder-server.tar.gz" HEAD
-git -C "$ROOT_DIR" archive --format=zip --prefix=gemini-apk-builder-server/ \
+# No top-level folder in the zip: Windows "Extract All" already creates one named after it.
+git -C "$ROOT_DIR" archive --format=zip \
   -o "$OUTPUT_DIR/gemini-apk-builder-server.zip" HEAD
 printf 'Created %s and .zip\n' "$OUTPUT_DIR/gemini-apk-builder-server.tar.gz"
