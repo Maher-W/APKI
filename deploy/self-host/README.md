@@ -1,7 +1,7 @@
 # Self-host the Gemini APK Builder server on Linux
 
 This guide runs the MCP endpoint and the Android APK builder on an Ubuntu or Debian VPS.
-For Windows (a PC or a Windows VPS), use [`deploy/windows`](../windows/README.md) instead.
+If the server runs **Coolify**, use [`deploy/coolify`](../coolify/README.md) instead; it deploys from GitHub with no commands. For Windows (a PC or a Windows VPS), use [`deploy/windows`](../windows/README.md).
 It has a one-command installer.
 
 > Shared web hosting (cPanel, Plesk, HostGator and similar) cannot run this server.

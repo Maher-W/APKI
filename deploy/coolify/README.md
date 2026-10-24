@@ -1,0 +1,85 @@
+# Deploy on a Coolify server (Ubuntu)
+
+[Coolify](https://coolify.io) runs apps on your server in Docker and gives them HTTPS
+automatically. It builds this project straight from GitHub, so you don't upload files
+or type server commands.
+
+## What you need
+
+- The Coolify server: Ubuntu on **x86_64 (amd64)**, with at least 4 GB of RAM free for builds (8 GB total recommended) and 15 GB of free disk. Google's Android build tools for Linux are x86_64 only.
+- Your domain's DNS in Cloudflare (`ebda3is.com` already is).
+- Access to the GitHub repository `Maher-W/apk_gemini`.
+
+## 1. Point the domain at the server (Cloudflare)
+
+In Cloudflare, open **ebda3is.com → DNS → Records → Add record**:
+
+| Type | Name | IPv4 address | Proxy status |
+|---|---|---|---|
+| A | `gemini` | your server's public IP | **DNS only** (grey cloud) |
+
+"DNS only" lets Coolify get the HTTPS certificate itself. If you prefer the orange cloud, set
+**SSL/TLS → Overview** to **Full (strict)** after the first deploy works.
+
+## 2. Let Coolify read the private repository
+
+In Coolify, open **Sources → + Add → GitHub App**. Follow the wizard and install the app on
+the `apk_gemini` repository only.
+
+## 3. Create the app
+
+1. **Projects** → choose or create a project → **+ New** → **Private Repository (with GitHub App)**.
+2. Pick `Maher-W/apk_gemini`, branch `main`.
+3. **Build Pack: Docker Compose**, compose file `/docker-compose.yml`, then **Continue**.
+4. In the **Domains** field of the `api` service, enter:
+
+   ```
+   https://gemini.ebda3is.com:8080
+   ```
+
+   The `:8080` tells Coolify which port the app listens on inside the container. People still use `https://gemini.ebda3is.com`.
+5. Under **Environment Variables**, set:
+
+   | Name | Value |
+   |---|---|
+   | `PUBLIC_BASE_URL` | `https://gemini.ebda3is.com` |
+   | `SERVER_ACCESS_KEY` | a long random secret (see below) |
+
+   To create a secret on Windows, run this in PowerShell:
+   `-join ((48..57)+(65..90)+(97..122) | Get-Random -Count 32 | ForEach-Object {[char]$_})`
+
+   Keep this key: the phone app asks for it once.
+6. Click **Deploy**. The first deploy builds the image and takes about 5–10 minutes.
+
+## 4. Check it works
+
+- Open `https://gemini.ebda3is.com/api/healthz` in a browser. It should show `{"status":"ok"}`.
+- From the project folder on your laptop, run the full test. It signs in like Gemini and builds a real APK. The first build downloads the Android SDK (5–10 minutes), and later builds take under a minute:
+
+  ```powershell
+  corepack pnpm --filter @workspace/scripts run smoke -- --server https://gemini.ebda3is.com --key <SERVER_ACCESS_KEY>
+  ```
+
+## 5. Connect the phone and Gemini
+
+1. Phone app → **Connect**: enter `https://gemini.ebda3is.com` and the access key, then tap **Save and check server** and **Connect this phone**.
+2. On gemini.google.com: **Settings → Connected apps → Add a custom app**. Paste `https://gemini.ebda3is.com/mcp`, then enter the pairing code from the phone app when asked.
+3. Ask Gemini for an Android app. Install it from **Builds** in the phone app.
+
+After this, nothing needs to change: the container restarts by itself, and the database, APKs,
+Android SDK, and signing key stay in the `apk-builder-data` volume across restarts and redeploys.
+
+## Updating
+
+Push changes to GitHub, then click **Redeploy** in Coolify, or turn on automatic deploys. Your
+data and the phone connection are kept.
+
+## Troubleshooting
+
+- **Logs**: in Coolify, open the app → **Logs**.
+- **`PUBLIC_BASE_URL is required`** in the logs: set the variable (step 3.5) and redeploy.
+- **The domain shows 404 or "no available server"**: check that the domain includes `:8080` (step 3.4) and that the deployment is healthy.
+- **No HTTPS certificate yet**: make sure the DNS record exists and is **DNS only**, then wait a few minutes.
+- **Gemini can't connect while the orange cloud is on**: turn off **Security → Bots → Bot Fight Mode** in Cloudflare, or switch the record to DNS only.
+- **Builds fail with an `aapt2` error**: the server is ARM; it needs an x86_64 server.
+- **Settings**: you can change `BUILDS_PER_DAY` (40) and `APK_RETENTION_DAYS` (30) under Environment Variables, then redeploy.

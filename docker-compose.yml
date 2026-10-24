@@ -1,0 +1,24 @@
+# Coolify: create the app from this repository with the "Docker Compose" build pack.
+# Set the domain to https://<your domain>:8080 and fill in the two variables below.
+# Guide: deploy/coolify/README.md
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      # Your public HTTPS address, for example https://gemini.example.com (no path).
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL}
+      # A long random secret; the phone app asks for it once when connecting.
+      SERVER_ACCESS_KEY: ${SERVER_ACCESS_KEY}
+      # Optional limits and settings (defaults shown).
+      BUILDS_PER_DAY: ${BUILDS_PER_DAY:-40}
+      APK_RETENTION_DAYS: ${APK_RETENTION_DAYS:-30}
+      OAUTH_REDIRECT_HOSTS: ${OAUTH_REDIRECT_HOSTS:-}
+    volumes:
+      # Database, APKs, Android SDK, Gradle caches, and signing key survive redeploys.
+      - apk-builder-data:/data
+
+volumes:
+  apk-builder-data:

@@ -1,0 +1,9 @@
+.git
+**/node_modules
+**/dist
+**/.expo
+**/*.tsbuildinfo
+generated-artifacts
+artifacts/gemini-apk-builder/android
+.local
+.cache
