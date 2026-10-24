@@ -2,7 +2,7 @@
   "expo": {
     "name": "Gemini APK Builder",
     "slug": "gemini-apk-builder",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "gemini-apk-builder",
@@ -12,7 +12,7 @@
     },
     "android": {
       "package": "com.ebda3is.apkbuilder",
-      "versionCode": 2,
+      "versionCode": 3,
       "permissions": [
         "REQUEST_INSTALL_PACKAGES"
       ],

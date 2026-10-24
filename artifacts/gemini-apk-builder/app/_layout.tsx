@@ -1,69 +1,76 @@
 import React, { useEffect } from 'react';
-import { Platform } from 'react-native';
+import { useColorScheme } from 'react-native';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { KeyboardProvider } from 'react-native-keyboard-controller';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { ErrorBoundary } from '@/components/ErrorBoundary';
-import {
-  Inter_400Regular,
-  Inter_500Medium,
-  Inter_600SemiBold,
-  Inter_700Bold,
-  useFonts,
-} from '@expo-google-fonts/inter';
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { setAuthTokenGetter, setBaseUrl } from '@workspace/api-client-react';
+import * as SystemUI from 'expo-system-ui';
 import * as SecureStore from 'expo-secure-store';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { KeyboardProvider } from 'react-native-keyboard-controller';
+import { PaperProvider } from 'react-native-paper';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { setAuthTokenGetter, setBaseUrl } from '@workspace/api-client-react';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { darkTheme, lightTheme } from '@/constants/theme';
 import {
   getDefaultApiBaseUrl,
   MCP_TOKEN_KEY,
   McpSessionProvider,
 } from '@/contexts/McpSessionContext';
 
-// Prevent the splash screen from auto-hiding before asset loading is complete.
+// Keep the splash screen until the first frame is ready.
 SplashScreen.preventAutoHideAsync();
 setBaseUrl(getDefaultApiBaseUrl() || null);
 setAuthTokenGetter(() => SecureStore.getItemAsync(MCP_TOKEN_KEY));
 
 const queryClient = new QueryClient();
 
-function RootLayoutNav() {
-  return (
-    <Stack screenOptions={{ headerBackTitle: 'Back', headerShown: false }}>
-      <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-    </Stack>
-  );
-}
+// Paper's icons come from @expo/vector-icons (Material Community Icons).
+const paperSettings = {
+  icon: (props: { name: string; color?: string; size: number }) => (
+    <MaterialCommunityIcons
+      name={props.name as React.ComponentProps<typeof MaterialCommunityIcons>['name']}
+      color={props.color}
+      size={props.size}
+    />
+  ),
+};
 
 export default function RootLayout() {
-  const [fontsLoaded, fontError] = useFonts({
-    Inter_400Regular,
-    Inter_500Medium,
-    Inter_600SemiBold,
-    Inter_700Bold,
-  });
+  const scheme = useColorScheme();
+  const theme = scheme === 'dark' ? darkTheme : lightTheme;
 
   useEffect(() => {
-    if (fontsLoaded || fontError) {
-      SplashScreen.hideAsync();
-    }
-  }, [fontsLoaded, fontError]);
+    void SystemUI.setBackgroundColorAsync(theme.colors.surface).catch(() => undefined);
+  }, [theme]);
 
-  if (Platform.OS !== 'web' && !fontsLoaded && !fontError) return null;
+  useEffect(() => {
+    void SplashScreen.hideAsync();
+  }, []);
 
   return (
     <SafeAreaProvider>
       <ErrorBoundary>
         <QueryClientProvider client={queryClient}>
-          <McpSessionProvider>
-            <GestureHandlerRootView>
-              <KeyboardProvider>
-                <RootLayoutNav />
-              </KeyboardProvider>
-            </GestureHandlerRootView>
-          </McpSessionProvider>
+          <PaperProvider theme={theme} settings={paperSettings}>
+            <McpSessionProvider>
+              <GestureHandlerRootView style={{ flex: 1 }}>
+                <KeyboardProvider>
+                  <Stack
+                    screenOptions={{
+                      headerShown: false,
+                      contentStyle: { backgroundColor: theme.colors.surface },
+                      // The native stack owns the status bar; without this it keeps dark icons in dark mode.
+                      statusBarStyle: theme.dark ? 'light' : 'dark',
+                    }}
+                  >
+                    <Stack.Screen name="(tabs)" />
+                  </Stack>
+                </KeyboardProvider>
+              </GestureHandlerRootView>
+            </McpSessionProvider>
+          </PaperProvider>
         </QueryClientProvider>
       </ErrorBoundary>
     </SafeAreaProvider>

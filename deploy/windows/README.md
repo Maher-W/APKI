@@ -10,6 +10,23 @@ PC works. A small Windows VPS is better for 24/7 use.
 > Shared web hosting (cPanel, Plesk, HostGator and similar) **cannot** run this server.
 > It needs Java, the Android SDK, a program that keeps running, and about 3 GB of RAM per build.
 
+## Try it on your laptop first (no server, no domain)
+
+If Node.js 22+ and Java 17+ are installed, run this from the project folder in a normal PowerShell window:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\deploy\windows\try-local.ps1
+```
+
+It builds and starts the server from the project folder and opens a temporary free HTTPS address
+(`https://<random-words>.trycloudflare.com`). You don't need a Cloudflare account. The script prints the server
+address, access key, and MCP URL to use in the phone app and Gemini, exactly as described below.
+The address changes each time you start the script, and the server runs only while the window stays open.
+Press **Ctrl+C** to stop.
+
+`-LocalOnly` skips the public address. The phone and Gemini can't reach the server then, but the printed
+smoke-test command can: it signs in like Gemini and builds a real APK.
+
 ## What you need
 
 - Administrator rights on the machine, internet access, 4 GB of free RAM (8 GB is better), and 10 GB of free disk.

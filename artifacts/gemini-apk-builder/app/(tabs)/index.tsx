@@ -1,303 +1,263 @@
 import React from 'react';
-import {
-  Platform,
-  Pressable,
-  ScrollView,
-  StatusBar,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { Linking, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
+import { Avatar, Button, ProgressBar, Snackbar, Text, TouchableRipple } from 'react-native-paper';
 import {
   getGetBuildsQueryKey,
+  getGetMcpConnectionsQueryKey,
   getGetMcpSessionQueryKey,
   useGetBuilds,
+  useGetMcpConnections,
   useGetMcpSession,
 } from '@workspace/api-client-react';
-import { useColors } from '@/hooks/useColors';
+import { BuildCard } from '@/components/BuildCard';
+import { Screen, SectionTitle } from '@/components/Screen';
+import { StatusPill, type Tone } from '@/components/StatusPill';
+import { useAppTheme } from '@/constants/theme';
 import { useMcpSessionToken } from '@/contexts/McpSessionContext';
-
-function SectionTitle({ title, detail }: { title: string; detail?: string }) {
-  const colors = useColors();
-  return (
-    <View style={styles.sectionHeading}>
-      <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-        {title}
-      </Text>
-      {detail ? (
-        <Text style={[styles.sectionDetail, { color: colors.mutedForeground }]}>
-          {detail}
-        </Text>
-      ) : null}
-    </View>
-  );
-}
+import { useInstallBuild } from '@/hooks/useInstallBuild';
 
 export default function HomeScreen() {
-  const colors = useColors();
+  const { colors } = useAppTheme();
   const router = useRouter();
-  const { token, loading: tokenLoading } = useMcpSessionToken();
+  const { token, serverUrl, serverKey, loading: tokenLoading } = useMcpSessionToken();
   const sessionQuery = useGetMcpSession({
-    query: {
-      queryKey: getGetMcpSessionQueryKey(),
-      enabled: Boolean(token),
-      retry: false,
-    },
+    query: { queryKey: getGetMcpSessionQueryKey(), enabled: Boolean(token), retry: false },
   });
+  const connected = Boolean(token && sessionQuery.data?.mcpUrl);
   const buildsQuery = useGetBuilds({
-    query: { queryKey: getGetBuildsQueryKey(), enabled: Boolean(token) },
+    query: { queryKey: getGetBuildsQueryKey(), enabled: Boolean(token), refetchInterval: token ? 8_000 : false },
   });
-  const connected = Boolean(sessionQuery.data?.mcpUrl.startsWith('https://'));
-  const latestBuild = buildsQuery.data?.[0];
+  const connectionsQuery = useGetMcpConnections({
+    query: { queryKey: getGetMcpConnectionsQueryKey(), enabled: connected },
+  });
+  const installer = useInstallBuild();
+
+  const builds = buildsQuery.data ?? [];
+  const latest = builds[0];
+  const ready = builds.filter((build) => build.status === 'succeeded' && build.apkAvailable).length;
+  const running = builds.filter((build) => build.status === 'queued' || build.status === 'building').length;
+  const aiApps = connectionsQuery.data?.length ?? 0;
+
+  const status: { label: string; tone: Tone } = tokenLoading
+    ? { label: 'Checking', tone: 'neutral' }
+    : connected
+      ? { label: 'Online', tone: 'success' }
+      : sessionQuery.isError
+        ? { label: 'Offline', tone: 'error' }
+        : { label: 'Setup', tone: 'neutral' };
+
+  const checklist = [
+    { title: 'Save your server', done: connected || Boolean(serverUrl && serverKey), detail: 'Server address and access key', target: '/(tabs)/gemini' as const },
+    { title: 'Connect this phone', done: connected, detail: 'One tap after the server is saved', target: '/(tabs)/gemini' as const },
+    { title: 'Add the server in Gemini', done: aiApps > 0, detail: 'Paste the MCP URL, enter the pairing code', target: '/(tabs)/gemini' as const },
+    { title: 'Build your first app', done: builds.some((build) => build.status === 'succeeded'), detail: 'Ask Gemini for an Android app', target: '/(tabs)/builds' as const },
+  ];
+  const doneCount = checklist.filter((item) => item.done).length;
 
   return (
-    <SafeAreaView
-      edges={['top']}
-      style={[styles.safeArea, { backgroundColor: colors.background }]}
-    >
-      <StatusBar barStyle="dark-content" />
-      <ScrollView
-        contentContainerStyle={[
-          styles.content,
-          Platform.OS === 'web' && styles.webContent,
-        ]}
-        showsVerticalScrollIndicator={false}
+    <>
+      <Screen
+        refreshing={buildsQuery.isFetching && !buildsQuery.isLoading}
+        onRefresh={token ? () => void Promise.all([sessionQuery.refetch(), buildsQuery.refetch(), connectionsQuery.refetch()]) : undefined}
+        header={
+          <View style={styles.brandRow}>
+            <Avatar.Icon size={44} icon="code-braces" color={colors.onPrimaryContainer} style={{ backgroundColor: colors.primaryContainer }} />
+            <View style={styles.brandText}>
+              <Text variant="titleLarge" style={styles.brandName}>
+                APK Builder
+              </Text>
+              <Text variant="bodySmall" style={{ color: colors.onSurfaceVariant }}>
+                Gemini → Android
+              </Text>
+            </View>
+            <StatusPill label={status.label} tone={status.tone} />
+          </View>
+        }
       >
-        <View style={styles.topBar}>
-          <View style={styles.brand}>
-            <View style={[styles.brandMark, { backgroundColor: colors.primary }]}>
-              <MaterialCommunityIcons
-                name="code-braces"
-                size={19}
-                color={colors.primaryForeground}
-              />
-            </View>
-            <Text style={[styles.brandName, { color: colors.foreground }]}>
-              APK FORGE
-            </Text>
+        <View style={[styles.hero, { backgroundColor: colors.primaryContainer }]}>
+          <View style={[styles.heroGlow, { backgroundColor: colors.inversePrimary }]} />
+          <Text variant="labelLarge" style={[styles.heroEyebrow, { color: colors.onPrimaryContainer }]}>
+            YOUR APP FACTORY
+          </Text>
+          <Text variant="headlineMedium" style={[styles.heroTitle, { color: '#FFFFFF' }]}>
+            Describe an app.{'\n'}Install it in minutes.
+          </Text>
+          <Text variant="bodyMedium" style={{ color: colors.onPrimaryContainer }}>
+            Ask Gemini for an Android app. Your server builds the APK and this phone installs it.
+          </Text>
+          <View style={styles.heroActions}>
+            {connected ? (
+              <>
+                <Button
+                  mode="contained"
+                  icon="open-in-new"
+                  buttonColor="#FFFFFF"
+                  textColor="#293CA0"
+                  onPress={() => void Linking.openURL('https://gemini.google.com/app')}
+                >
+                  Open Gemini
+                </Button>
+                <Button mode="text" textColor="#FFFFFF" onPress={() => router.push('/(tabs)/builds')}>
+                  View builds
+                </Button>
+              </>
+            ) : (
+              <Button
+                mode="contained"
+                icon="link-variant"
+                buttonColor="#FFFFFF"
+                textColor="#293CA0"
+                onPress={() => router.push('/(tabs)/gemini')}
+              >
+                Set up connection
+              </Button>
+            )}
           </View>
-          <View style={[styles.environmentPill, { backgroundColor: colors.muted }]}>
-            <View
-              style={[
-                styles.smallDot,
-                {
-                  backgroundColor: connected
-                    ? colors.primary
-                    : sessionQuery.isError
-                      ? colors.destructive
-                      : colors.mutedForeground,
-                },
-              ]}
+        </View>
+
+        <View style={styles.stats}>
+          <Stat icon="check-decagram-outline" value={ready} label="Ready" />
+          <Stat icon="hammer-wrench" value={running} label="Building" />
+          <Stat icon="robot-outline" value={aiApps} label="AI apps" />
+        </View>
+
+        {doneCount < checklist.length ? (
+          <>
+            <SectionTitle
+              title="Get started"
+              action={
+                <Text variant="labelLarge" style={{ color: colors.primary }}>
+                  {doneCount} of {checklist.length}
+                </Text>
+              }
             />
-            <Text style={[styles.environmentText, { color: colors.mutedForeground }]}>
-              {tokenLoading ? 'CHECKING' : connected ? 'HTTPS LIVE' : sessionQuery.isError ? 'OFFLINE' : 'SETUP'}
-            </Text>
-          </View>
-        </View>
-
-        <View style={styles.intro}>
-          <Text style={[styles.eyebrow, { color: colors.primary }]}>
-            GEMINI → ANDROID
-          </Text>
-          <Text style={[styles.headline, { color: colors.foreground }]}>
-            Your ideas,{"\n"}built into apps.
-          </Text>
-          <Text style={[styles.introBody, { color: colors.mutedForeground }]}>
-            Send a project from Gemini. Build an APK in the cloud. Install it on
-            your phone when you’re ready.
-          </Text>
-        </View>
-
-        <View style={[styles.pipelineCard, { backgroundColor: colors.primary }]}>
-          <View style={styles.pipelineTop}>
-            <View>
-              <Text style={styles.pipelineLabel}>BUILD PIPELINE</Text>
-              <Text style={styles.pipelineTitle}>Three steps to APK</Text>
-            </View>
-            <View style={styles.pipelineIcon}>
-              <MaterialCommunityIcons
-                name="cellphone-arrow-down"
-                size={26}
+            <View style={[styles.checklist, { backgroundColor: colors.surfaceContainerLow }]}>
+              <ProgressBar
+                progress={doneCount / checklist.length}
                 color={colors.primary}
+                style={[styles.checkProgress, { backgroundColor: colors.secondaryContainer }]}
               />
+              {checklist.map((item, index) => (
+                <TouchableRipple key={item.title} onPress={() => router.push(item.target)} borderless style={styles.checkRipple}>
+                  <View style={styles.checkRow}>
+                    <View
+                      style={[
+                        styles.checkCircle,
+                        item.done
+                          ? { backgroundColor: colors.primary }
+                          : { borderColor: colors.outline, borderWidth: 1.5 },
+                      ]}
+                    >
+                      {item.done ? (
+                        <Avatar.Icon size={28} icon="check" color={colors.onPrimary} style={styles.transparent} />
+                      ) : (
+                        <Text variant="labelLarge" style={{ color: colors.onSurfaceVariant }}>
+                          {index + 1}
+                        </Text>
+                      )}
+                    </View>
+                    <View style={styles.checkText}>
+                      <Text
+                        variant="titleSmall"
+                        style={[styles.checkTitle, item.done && { color: colors.onSurfaceVariant, textDecorationLine: 'line-through' }]}
+                      >
+                        {item.title}
+                      </Text>
+                      <Text variant="bodySmall" style={{ color: colors.onSurfaceVariant }}>
+                        {item.detail}
+                      </Text>
+                    </View>
+                    <Avatar.Icon size={32} icon="chevron-right" color={colors.onSurfaceVariant} style={styles.transparent} />
+                  </View>
+                </TouchableRipple>
+              ))}
             </View>
-          </View>
-          <View style={styles.pipelineSteps}>
-            <PipelineStep number="01" title="Connect Gemini" />
-            <View style={styles.stepLine} />
-            <PipelineStep number="02" title="Build in cloud" />
-            <View style={styles.stepLine} />
-            <PipelineStep number="03" title="Install APK" />
-          </View>
-          <Text style={styles.pipelineFootnote}>
-            Current format: native Android Kotlin and Java. The server builds APKs in the cloud.
-          </Text>
-        </View>
+          </>
+        ) : null}
 
-        <SectionTitle title="Start here" detail="Connect your Gemini workspace" />
-        <Pressable
-          accessibilityRole="button"
-          testID="connect-gemini"
-          onPress={() => router.push('/(tabs)/gemini')}
-          style={({ pressed }) => [
-            styles.connectCard,
-            { backgroundColor: colors.card, borderColor: colors.border },
-            pressed && styles.pressed,
-          ]}
-        >
-          <View style={[styles.geminiIcon, { backgroundColor: colors.secondary }]}>
-            <MaterialCommunityIcons
-              name="connection"
-              size={23}
-              color={colors.primary}
-            />
-          </View>
-          <View style={styles.connectCopy}>
-            <Text style={[styles.connectTitle, { color: colors.foreground }]}>
-              Set up the Gemini MCP
-            </Text>
-            <Text style={[styles.connectDetail, { color: colors.mutedForeground }]}>
-              {connected
-                ? 'Your secure HTTPS Gemini endpoint is ready'
-                : 'Create a secure HTTPS endpoint for Gemini'}
-            </Text>
-          </View>
-          <MaterialCommunityIcons
-            name="chevron-right"
-            size={23}
-            color={colors.mutedForeground}
-          />
-        </Pressable>
-
-        <View style={styles.sectionRow}>
-          <SectionTitle title="Recent builds" />
-          <Pressable
-            accessibilityRole="button"
-            testID="view-builds"
+        <SectionTitle
+          title="Latest build"
+          action={
+            builds.length > 0 ? (
+              <Button mode="text" compact onPress={() => router.push('/(tabs)/builds')}>
+                See all
+              </Button>
+            ) : undefined
+          }
+        />
+        {latest ? (
+          <BuildCard
+            build={latest}
             onPress={() => router.push('/(tabs)/builds')}
-            hitSlop={10}
-          >
-            <Text style={[styles.link, { color: colors.primary }]}>View all</Text>
-          </Pressable>
-        </View>
-        {latestBuild ? (
-          <View
-            style={[
-              styles.emptyBuildCard,
-              { backgroundColor: colors.card, borderColor: colors.border },
-            ]}
-          >
-            <View style={[styles.emptyIcon, { backgroundColor: colors.muted }]}>
-              <MaterialCommunityIcons
-                name={latestBuild.status === 'succeeded' ? 'check-circle-outline' : 'package-variant-closed'}
-                size={22}
-                color={latestBuild.status === 'failed' ? colors.destructive : colors.primary}
-              />
-            </View>
-            <View style={styles.emptyCopy}>
-              <Text style={[styles.emptyTitle, { color: colors.foreground }]} numberOfLines={1}>
-                {latestBuild.name}
-              </Text>
-              <Text style={[styles.emptyText, { color: colors.mutedForeground }]} numberOfLines={1}>
-                {latestBuild.progress}
-              </Text>
-            </View>
-          </View>
+            onInstall={() => void installer.install(latest.id)}
+            installing={installer.installingId === latest.id}
+          />
         ) : (
-          <View
-            style={[
-              styles.emptyBuildCard,
-              { backgroundColor: colors.card, borderColor: colors.border },
-            ]}
-          >
-            <View style={[styles.emptyIcon, { backgroundColor: colors.muted }]}>
-              <MaterialCommunityIcons
-                name="package-variant-closed"
-                size={22}
-                color={colors.mutedForeground}
-              />
-            </View>
-            <View style={styles.emptyCopy}>
-              <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
-                {buildsQuery.isLoading ? 'Loading builds…' : 'No APKs yet'}
+          <View style={[styles.emptyLatest, { backgroundColor: colors.surfaceContainerLow }]}>
+            <Avatar.Icon size={48} icon="package-variant-closed" color={colors.onSurfaceVariant} style={{ backgroundColor: colors.surfaceContainerHighest }} />
+            <View style={styles.flex}>
+              <Text variant="titleSmall" style={styles.checkTitle}>
+                {buildsQuery.isLoading && token ? 'Loading builds…' : 'No apps yet'}
               </Text>
-              <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>
-                {connected ? 'Finished builds will show up here.' : 'Connect Gemini to send your first app project.'}
+              <Text variant="bodySmall" style={{ color: colors.onSurfaceVariant }}>
+                Try asking Gemini: “Using APK Builder, make me a tip calculator app.”
               </Text>
             </View>
           </View>
         )}
 
-        <View style={[styles.notice, { backgroundColor: colors.secondary }]}>
-          <MaterialCommunityIcons
-            name="shield-check-outline"
-            size={19}
-            color={colors.primary}
-          />
-          <Text style={[styles.noticeText, { color: colors.secondaryForeground }]}>
-            Android will ask you to confirm before an APK installs. This app
-            cannot silently install apps.
+        <View style={styles.note}>
+          <Avatar.Icon size={28} icon="shield-check-outline" color={colors.primary} style={styles.transparent} />
+          <Text variant="bodySmall" style={[styles.flex, { color: colors.onSurfaceVariant }]}>
+            Android always asks you before an app is installed. Nothing installs silently.
           </Text>
         </View>
-      </ScrollView>
-    </SafeAreaView>
+      </Screen>
+      <Snackbar visible={Boolean(installer.message)} onDismiss={installer.clearMessage} duration={4000} style={styles.snackbar}>
+        {installer.message ?? ''}
+      </Snackbar>
+    </>
   );
 }
 
-function PipelineStep({ number, title }: { number: string; title: string }) {
+function Stat({ icon, value, label }: { icon: string; value: number; label: string }) {
+  const { colors } = useAppTheme();
   return (
-    <View style={styles.pipelineStep}>
-      <Text style={styles.stepNumber}>{number}</Text>
-      <Text style={styles.stepTitle}>{title}</Text>
+    <View style={[styles.stat, { backgroundColor: colors.surfaceContainerLow }]}>
+      <Avatar.Icon size={36} icon={icon} color={colors.onSecondaryContainer} style={{ backgroundColor: colors.secondaryContainer }} />
+      <Text variant="headlineSmall" style={styles.statValue}>
+        {value}
+      </Text>
+      <Text variant="labelMedium" style={{ color: colors.onSurfaceVariant }}>
+        {label}
+      </Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: { flex: 1 },
-  content: { paddingHorizontal: 22, paddingBottom: 28, gap: 22 },
-  webContent: { paddingTop: 67, paddingBottom: 34, maxWidth: 600, width: '100%', alignSelf: 'center' },
-  topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 8 },
-  brand: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  brandMark: { width: 34, height: 34, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  brandName: { fontSize: 13, fontWeight: '800', letterSpacing: 1.4 },
-  environmentPill: { flexDirection: 'row', alignItems: 'center', gap: 7, borderRadius: 30, paddingHorizontal: 11, paddingVertical: 7 },
-  smallDot: { width: 7, height: 7, borderRadius: 4 },
-  environmentText: { fontSize: 10, fontWeight: '800', letterSpacing: 0.9 },
-  intro: { gap: 9, paddingTop: 8 },
-  eyebrow: { fontSize: 11, fontWeight: '800', letterSpacing: 1.25 },
-  headline: { fontSize: 38, lineHeight: 44, fontWeight: '700', letterSpacing: -1.1 },
-  introBody: { fontSize: 15, lineHeight: 22, maxWidth: 340 },
-  pipelineCard: { borderRadius: 28, padding: 20, gap: 22 },
-  pipelineTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  pipelineLabel: { color: '#DDE2FF', fontSize: 10, letterSpacing: 1.2, fontWeight: '700' },
-  pipelineTitle: { color: '#FFFFFF', fontSize: 20, fontWeight: '700', marginTop: 5 },
-  pipelineIcon: { width: 50, height: 50, borderRadius: 18, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
-  pipelineSteps: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between' },
-  pipelineStep: { gap: 5 },
-  stepNumber: { color: '#DDE2FF', fontSize: 10, fontWeight: '700', letterSpacing: 0.8 },
-  stepTitle: { color: '#FFFFFF', fontSize: 12, fontWeight: '600' },
-  stepLine: { flex: 1, height: 1, backgroundColor: '#AAB5F5', marginHorizontal: 8, marginTop: 5 },
-  pipelineFootnote: { color: '#E3E6FF', fontSize: 12, lineHeight: 17 },
-  sectionHeading: { gap: 3 },
-  sectionTitle: { fontSize: 18, fontWeight: '700', letterSpacing: -0.2 },
-  sectionDetail: { fontSize: 12, lineHeight: 17 },
-  connectCard: { borderRadius: 22, borderWidth: 1, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 13 },
-  geminiIcon: { width: 46, height: 46, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
-  connectCopy: { flex: 1, gap: 4 },
-  connectTitle: { fontSize: 14, fontWeight: '700' },
-  connectDetail: { fontSize: 12, lineHeight: 17 },
-  sectionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  link: { fontSize: 13, fontWeight: '700' },
-  emptyBuildCard: { borderWidth: 1, borderRadius: 22, padding: 15, flexDirection: 'row', alignItems: 'center', gap: 13 },
-  emptyIcon: { width: 44, height: 44, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
-  emptyCopy: { gap: 4 },
-  emptyTitle: { fontSize: 14, fontWeight: '700' },
-  emptyText: { fontSize: 12 },
-  notice: { borderRadius: 18, padding: 14, flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  noticeText: { flex: 1, fontSize: 12, lineHeight: 17 },
-  pressed: { opacity: 0.78, transform: [{ scale: 0.99 }] },
+  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 4 },
+  brandText: { flex: 1 },
+  brandName: { fontWeight: '700' },
+  hero: { borderRadius: 32, padding: 24, gap: 10, overflow: 'hidden' },
+  heroGlow: { position: 'absolute', width: 220, height: 220, borderRadius: 110, right: -70, top: -90, opacity: 0.35 },
+  heroEyebrow: { letterSpacing: 1.2, fontWeight: '700' },
+  heroTitle: { fontWeight: '700' },
+  heroActions: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8, flexWrap: 'wrap' },
+  stats: { flexDirection: 'row', gap: 10 },
+  stat: { flex: 1, borderRadius: 24, padding: 14, gap: 6 },
+  statValue: { fontWeight: '700', marginTop: 4 },
+  checklist: { borderRadius: 28, paddingVertical: 12, paddingHorizontal: 8, gap: 2 },
+  checkProgress: { height: 6, borderRadius: 3, marginHorizontal: 12, marginBottom: 6 },
+  checkRipple: { borderRadius: 20 },
+  checkRow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 10, paddingHorizontal: 10 },
+  checkCircle: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  checkText: { flex: 1, gap: 2 },
+  checkTitle: { fontWeight: '600' },
+  transparent: { backgroundColor: 'transparent' },
+  emptyLatest: { borderRadius: 24, padding: 16, flexDirection: 'row', alignItems: 'center', gap: 14 },
+  flex: { flex: 1 },
+  note: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 4 },
+  snackbar: { marginBottom: 96 },
 });
