@@ -12,6 +12,7 @@ import { setBaseUrl } from "@workspace/api-client-react";
 
 export const MCP_TOKEN_KEY = "gemini-apk-builder.mcp-token";
 export const API_BASE_URL_KEY = "gemini-apk-builder.api-base-url";
+export const SERVER_KEY_KEY = "gemini-apk-builder.server-key";
 
 export function normalizeApiBaseUrl(value: string) {
   let url: URL;
@@ -46,10 +47,11 @@ const DEFAULT_API_BASE_URL = getDefaultApiBaseUrl();
 type McpSessionContextValue = {
   token: string | null;
   serverUrl: string;
+  serverKey: string;
   loading: boolean;
   storageError: string | null;
   setToken: (token: string | null) => Promise<void>;
-  setServerUrl: (serverUrl: string) => Promise<void>;
+  setServer: (serverUrl: string, serverKey: string) => Promise<void>;
 };
 
 const McpSessionContext = createContext<McpSessionContextValue | null>(null);
@@ -57,6 +59,7 @@ const McpSessionContext = createContext<McpSessionContextValue | null>(null);
 export function McpSessionProvider({ children }: { children: ReactNode }) {
   const [token, setTokenValue] = useState<string | null>(null);
   const [serverUrl, setServerUrlValue] = useState(DEFAULT_API_BASE_URL);
+  const [serverKey, setServerKeyValue] = useState("");
   const [loading, setLoading] = useState(true);
   const [storageError, setStorageError] = useState<string | null>(null);
 
@@ -65,8 +68,9 @@ export function McpSessionProvider({ children }: { children: ReactNode }) {
     Promise.all([
       SecureStore.getItemAsync(MCP_TOKEN_KEY),
       SecureStore.getItemAsync(API_BASE_URL_KEY),
+      SecureStore.getItemAsync(SERVER_KEY_KEY),
     ])
-      .then(([storedToken, storedServerUrl]) => {
+      .then(([storedToken, storedServerUrl, storedServerKey]) => {
         let nextServerUrl = DEFAULT_API_BASE_URL;
         if (storedServerUrl) {
           try {
@@ -81,6 +85,7 @@ export function McpSessionProvider({ children }: { children: ReactNode }) {
         if (active) {
           setTokenValue(storedToken);
           setServerUrlValue(nextServerUrl);
+          setServerKeyValue(storedServerKey ?? "");
         }
       })
       .catch(() => {
@@ -94,11 +99,18 @@ export function McpSessionProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const setServerUrl = useCallback(async (value: string) => {
+  const setServer = useCallback(async (value: string, key: string) => {
     const normalized = normalizeApiBaseUrl(value);
+    const trimmedKey = key.trim();
     await SecureStore.setItemAsync(API_BASE_URL_KEY, normalized);
+    if (trimmedKey) {
+      await SecureStore.setItemAsync(SERVER_KEY_KEY, trimmedKey);
+    } else {
+      await SecureStore.deleteItemAsync(SERVER_KEY_KEY);
+    }
     setBaseUrl(normalized);
     setServerUrlValue(normalized);
+    setServerKeyValue(trimmedKey);
     setStorageError(null);
   }, []);
 
@@ -113,8 +125,8 @@ export function McpSessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const contextValue = useMemo(
-    () => ({ token, serverUrl, loading, storageError, setToken, setServerUrl }),
-    [token, serverUrl, loading, storageError, setToken, setServerUrl],
+    () => ({ token, serverUrl, serverKey, loading, storageError, setToken, setServer }),
+    [token, serverUrl, serverKey, loading, storageError, setToken, setServer],
   );
 
   return (

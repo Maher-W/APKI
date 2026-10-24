@@ -1,131 +1,105 @@
-# Self-host the Gemini APK Builder server
+# Self-host the Gemini APK Builder server on Linux
 
-This bundle runs the existing MCP endpoint and Android APK builder on your Linux VPS. It does not include the Expo phone app; the phone app can be pointed at this server from **Gemini MCP → Build server**.
+This guide runs the MCP endpoint and the Android APK builder on an Ubuntu or Debian VPS.
+For Windows (a PC or a Windows VPS), use [`deploy/windows`](../windows/README.md) instead.
+It has a one-command installer.
+
+> Shared web hosting (cPanel, Plesk, HostGator and similar) cannot run this server.
+> It needs Java, the Android SDK, a long-running process, and about 3 GB of RAM per build.
 
 ## What you need
 
-- Ubuntu or Debian on **x86_64 / amd64**. The current Android CLI bootstrap downloads Google's Linux x86_64 CLI.
-- A public domain name pointed at the VPS, with HTTPS/TLS enabled.
-- Node.js 22 LTS, pnpm 10, Java 17, PostgreSQL, and Nginx.
-- At least 2 vCPU and 4 GB RAM for one build at a time; 4 vCPU, 8 GB RAM, and 20 GB of free disk is a better starting point. The Android SDK is downloaded on the first build and uses additional disk space.
-- Outbound internet access so the server can download Google's Android CLI and SDK packages.
+- Ubuntu or Debian on x86_64 or arm64, with at least 2 vCPU, 4 GB RAM, and 20 GB of free disk (4 vCPU and 8 GB RAM recommended).
+- A domain name. Either point it at the VPS with HTTPS through Nginx (option A), or keep its DNS on Cloudflare and use a Cloudflare Tunnel (option B, no open ports or certificates).
+- Node.js 22 or newer (24 recommended), Java 17 (`openjdk-17-jdk-headless`), and outbound internet access. The Android SDK is downloaded on the first build.
+- No database server: the server uses an embedded PostgreSQL (PGlite) stored in `DATA_DIR`. Set `DATABASE_URL` only if you want an external PostgreSQL.
 
-The service accepts native Android Kotlin/Java source files and builds them with its fixed Gradle template. It deliberately rejects uploaded Gradle/build scripts and Android manifests; do not remove those restrictions to run untrusted generated build scripts.
+## 1. Copy the project to the server
 
-## 1. Create the server bundle in Replit
-
-From the project root, run:
+On your computer, from the project root (after committing):
 
 ```bash
 bash deploy/self-host/package-server.sh
 ```
 
-This creates `generated-artifacts/gemini-apk-builder-server.tar.gz`. Upload that archive to the VPS. It contains only the API server, its two shared workspace libraries, the pnpm lock/workspace files, and these deployment instructions—not `node_modules`, the mobile app, or secrets.
-
-## 2. Install VPS prerequisites
-
-Install Node.js 22 LTS, pnpm 10, Java 17, PostgreSQL, and Nginx using the packages and repositories recommended for your Linux distribution. Verify:
+Upload `generated-artifacts/gemini-apk-builder-server.tar.gz` to the VPS and unpack it:
 
 ```bash
-node --version
-pnpm --version
-java -version
-psql --version
-```
-
-The Android SDK itself is downloaded automatically on the first build. Allow outbound HTTPS and enough disk for the SDK, Gradle caches, temporary build directories, and APKs.
-
-Create a dedicated service account and unpack the bundle:
-
-```bash
-sudo useradd --system --create-home \
-  --home-dir /home/gemini-apk-builder \
+sudo useradd --system --create-home --home-dir /home/gemini-apk-builder \
   --shell /usr/sbin/nologin gemini-apk-builder
-sudo mkdir -p /opt/gemini-apk-builder
-sudo tar -xzf gemini-apk-builder-server.tar.gz \
-  -C /opt/gemini-apk-builder --strip-components=1
-sudo mkdir -p /opt/gemini-apk-builder/generated-artifacts
-sudo chown -R root:root /opt/gemini-apk-builder
-sudo chown -R gemini-apk-builder:gemini-apk-builder \
-  /opt/gemini-apk-builder/generated-artifacts
+sudo mkdir -p /opt/gemini-apk-builder /var/lib/gemini-apk-builder
+sudo tar -xzf gemini-apk-builder-server.tar.gz -C /opt/gemini-apk-builder --strip-components=1
+sudo chown -R gemini-apk-builder:gemini-apk-builder /var/lib/gemini-apk-builder
 ```
 
-Install only the API server and its workspace dependencies:
+## 2. Install and build
 
 ```bash
+sudo apt-get install -y openjdk-17-jdk-headless
 cd /opt/gemini-apk-builder
 sudo corepack enable
-sudo corepack prepare pnpm@10.26.1 --activate
-sudo pnpm install --filter @workspace/api-server... --frozen-lockfile
+sudo pnpm install --frozen-lockfile --filter "@workspace/api-server..." --filter "@workspace/scripts..."
 sudo pnpm --filter @workspace/api-server run build
 ```
 
-## 3. Create PostgreSQL database and configure the service
+`package.json` pins the pnpm version, and corepack downloads it.
 
-Create a dedicated database user and database. PostgreSQL prompts for the password:
-
-```bash
-sudo -u postgres createuser --pwprompt gemini_apk_builder
-sudo -u postgres createdb --owner=gemini_apk_builder gemini_apk_builder
-```
-
-Make a protected environment file from the example:
+## 3. Configure and start the service
 
 ```bash
 sudo mkdir -p /etc/gemini-apk-builder
 sudo install -o root -g gemini-apk-builder -m 640 \
-  /opt/gemini-apk-builder/deploy/self-host/api.env.example \
-  /etc/gemini-apk-builder/api.env
+  deploy/self-host/api.env.example /etc/gemini-apk-builder/api.env
+openssl rand -base64 24        # use the output as SERVER_ACCESS_KEY
 sudoedit /etc/gemini-apk-builder/api.env
 ```
 
-Set `DATABASE_URL` to the new PostgreSQL database, `PUBLIC_BASE_URL` to your HTTPS origin (for example `https://builder.example.com`), and leave `HOST=127.0.0.1` so the API is reachable only through the local reverse proxy. URL-encode any special characters in the database password.
-
-Apply the schema to this **new, dedicated database**:
-
-```bash
-sudo -u gemini-apk-builder bash -lc \
-  'cd /opt/gemini-apk-builder &&
-   set -a &&
-   . /etc/gemini-apk-builder/api.env &&
-   set +a &&
-   pnpm --filter @workspace/db run push'
-```
-
-Install and start the systemd service:
+Set `PUBLIC_BASE_URL` to your HTTPS origin (for example `https://gemini.example.com`) and
+`SERVER_ACCESS_KEY` to the generated key. Keep `HOST=127.0.0.1`. The database tables are
+created automatically on the first start.
 
 ```bash
-sudo install -o root -g root -m 644 \
-  /opt/gemini-apk-builder/deploy/self-host/gemini-apk-builder-api.service \
-  /etc/systemd/system/gemini-apk-builder-api.service
+sudo install -m 644 deploy/self-host/gemini-apk-builder-api.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now gemini-apk-builder-api
-sudo systemctl status gemini-apk-builder-api
+curl -fsS http://127.0.0.1:8080/api/healthz     # {"status":"ok"}
 ```
 
-The service stores APKs and temporary build projects beneath `generated-artifacts/`. Back up PostgreSQL and any APKs you want to keep; temporary project source is removed after a build.
+## 4a. Publish with Nginx and HTTPS
 
-## 4. Put Nginx and HTTPS in front
+Point the domain's DNS A/AAAA record at the VPS. Get a certificate (for example with
+certbot). Then install `nginx.example.conf` with your domain filled in. It proxies **every path**
+to the API: `/api`, `/mcp`, `/oauth`, and `/.well-known` are all needed. Expose only ports 80 and 443.
 
-Point your domain's DNS A/AAAA record to the VPS. Configure Nginx to proxy `/api/` to `http://127.0.0.1:8080`, set `Host`, `X-Forwarded-Host`, and `X-Forwarded-Proto: https`, and allow request bodies up to 10 MB. Issue a TLS certificate with Let's Encrypt or your certificate provider. The example Nginx file is `nginx.example.conf`; replace `builder.example.com` with your domain and install it only after the certificate paths exist.
+## 4b. Or publish with a Cloudflare Tunnel
 
-Keep port 8080 private to localhost. Expose only ports 80 and 443 through the firewall. Check that:
+With the domain's DNS on Cloudflare, nothing needs to be opened on the VPS:
 
 ```bash
-curl -fsS https://builder.example.com/api/healthz
+# install cloudflared from https://pkg.cloudflare.com, then:
+cloudflared tunnel login
+cloudflared tunnel create gemini-apk-builder
+cloudflared tunnel route dns gemini-apk-builder gemini.example.com
 ```
 
-returns `{"status":"ok"}`.
+Create `/etc/cloudflared/config.yml` with the tunnel id, its credentials file, and an ingress rule
+`gemini.example.com → http://127.0.0.1:8080`. Then run `sudo cloudflared service install`.
 
-## 5. Connect the phone app and Gemini
+## 5. Test everything
 
-1. Open the updated phone app and choose **Gemini MCP**.
-2. Under **Build server**, enter the public origin, such as `https://builder.example.com`, and save it. Do not append `/api`; the app adds the API path.
-3. Create the secure Gemini connection and copy the full MCP URL.
-4. Add that URL to Gemini's remote MCP settings.
-5. Ask Gemini to create a native Android Kotlin/Java app. The resulting APK appears under **Builds** in the phone app.
+```bash
+cd /opt/gemini-apk-builder
+pnpm --filter @workspace/scripts run smoke -- --server https://gemini.example.com --key <SERVER_ACCESS_KEY>
+```
 
-Gemini must be able to reach the HTTPS URL from the public internet; a private `192.168.x.x` address will not work for Gemini's remote MCP connection. APK installation still requires Android's confirmation screen.
+The test goes through the same OAuth sign-in Gemini uses and builds a real APK. The first build
+downloads the Android SDK and Gradle libraries (5–10 minutes). Later builds take under a minute.
+
+## 6. Connect the phone app and Gemini
+
+1. In the phone app, open **Gemini MCP**, enter the server address and access key, tap **Save and check server**, then **Connect this phone**.
+2. On gemini.google.com: **Settings → Connected apps → Add a custom app**. Paste `https://gemini.example.com/mcp`, and enter the pairing code from the phone app when the APK Builder page asks for it.
+3. Ask Gemini for an Android app. Finished APKs appear under **Builds** in the phone app.
 
 ## Operations
 
@@ -134,4 +108,7 @@ sudo journalctl -u gemini-apk-builder-api -f
 sudo systemctl restart gemini-apk-builder-api
 ```
 
-The current implementation processes one build at a time and limits each phone connection to 10 builds per 24 hours. Use a persistent disk for `generated-artifacts/` and PostgreSQL. Do not expose the database publicly.
+Optional settings in `api.env`: `BUILDS_PER_DAY` (40 per phone), `MAX_QUEUED_BUILDS` (20),
+`BUILD_TIMEOUT_MINUTES` (15), `APK_RETENTION_DAYS` (30), and `OAUTH_REDIRECT_HOSTS` (extra
+sign-in redirect hosts to trust, comma-separated). Back up `DATA_DIR`: it holds the database,
+the APKs, and the debug signing key that lets new builds install over older ones.

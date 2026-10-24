@@ -1,22 +1,21 @@
 [Unit]
 Description=Gemini APK Builder MCP and Android build service
-After=network-online.target postgresql.service
+After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
 User=gemini-apk-builder
 Group=gemini-apk-builder
-WorkingDirectory=/opt/gemini-apk-builder
-EnvironmentFile=/etc/gemini-apk-builder/api.env
+WorkingDirectory=/opt/gemini-apk-builder/artifacts/api-server
 Environment=HOME=/home/gemini-apk-builder
-ExecStart=/usr/bin/env pnpm --filter @workspace/api-server run start
-Restart=on-failure
+ExecStart=/usr/bin/node --enable-source-maps /opt/gemini-apk-builder/artifacts/api-server/dist/index.mjs --config /etc/gemini-apk-builder/api.env
+Restart=always
 RestartSec=5
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full
-ReadWritePaths=/opt/gemini-apk-builder/generated-artifacts /home/gemini-apk-builder
+ReadWritePaths=/var/lib/gemini-apk-builder /home/gemini-apk-builder
 
 [Install]
 WantedBy=multi-user.target

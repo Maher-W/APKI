@@ -15,7 +15,10 @@ export interface ErrorResponse {
 
 export interface McpSession {
   id: string;
+  /** MCP URL with the private token, for clients that cannot sign in with OAuth. */
   endpoint: string;
+  /** OAuth-protected MCP URL to add in Gemini, Claude, or ChatGPT. */
+  mcpUrl: string;
   supportedFrameworks: string[];
   createdAt: string;
 }
@@ -23,6 +26,33 @@ export interface McpSession {
 export type McpSessionCreated = McpSession & {
   token: string;
 };
+
+export interface McpSessionRequest {
+  /** The SERVER_ACCESS_KEY configured on the server. */
+  serverKey?: string;
+}
+
+export interface ServerInfo {
+  name: string;
+  version: string;
+  mcpUrl: string;
+  requiresServerKey: boolean;
+  acceptsNewConnections: boolean;
+  supportedFrameworks: string[];
+}
+
+export interface PairingCode {
+  code: string;
+  expiresAt: string;
+  mcpUrl: string;
+}
+
+export interface McpConnection {
+  id: string;
+  clientName: string;
+  createdAt: string;
+  lastUsedAt: string;
+}
 
 export type BuildSummaryStatus = typeof BuildSummaryStatus[keyof typeof BuildSummaryStatus];
 

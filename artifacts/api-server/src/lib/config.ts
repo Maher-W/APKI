@@ -1,0 +1,117 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import path from "node:path";
+import type { Request } from "express";
+import { resolveDataDir } from "@workspace/db";
+
+export const SERVER_VERSION = "1.1.0";
+
+const isProduction = process.env.NODE_ENV === "production";
+
+function parsePublicBaseUrl() {
+  const configuredUrl = process.env.PUBLIC_BASE_URL?.trim();
+  if (!configuredUrl) {
+    if (isProduction) {
+      throw new Error(
+        "PUBLIC_BASE_URL is required in production, for example https://gemini.example.com.",
+      );
+    }
+    return null;
+  }
+
+  let url: URL;
+  try {
+    url = new URL(configuredUrl);
+  } catch {
+    throw new Error("PUBLIC_BASE_URL must be a complete HTTPS origin, such as https://builder.example.com.");
+  }
+  if (
+    url.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error("PUBLIC_BASE_URL must be an HTTPS origin without a path.");
+  }
+  return url.origin;
+}
+
+function positiveInteger(name: string, fallback: number) {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new Error(`${name} must be a positive whole number.`);
+  }
+  return value;
+}
+
+function listFromEnv(name: string) {
+  return (process.env[name] ?? "")
+    .split(",")
+    .map((value) => value.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+const serverAccessKey = process.env.SERVER_ACCESS_KEY?.trim() || null;
+if (serverAccessKey && serverAccessKey.length < 16) {
+  throw new Error("SERVER_ACCESS_KEY must be at least 16 characters.");
+}
+
+const dataDir = resolveDataDir();
+
+export const config = {
+  isProduction,
+  publicBaseUrl: parsePublicBaseUrl(),
+  dataDir,
+  buildRoot: path.join(dataDir, "builds"),
+  apkRoot: path.join(dataDir, "apks"),
+  // Without a key, anyone who can reach the server could pair a phone and use the
+  // builder, so production refuses new phone connections until a key is set.
+  serverAccessKey,
+  sessionCreationEnabled: Boolean(serverAccessKey) || !isProduction,
+  buildsPerDay: positiveInteger("BUILDS_PER_DAY", 40),
+  maxQueuedBuilds: positiveInteger("MAX_QUEUED_BUILDS", 20),
+  buildTimeoutMs: positiveInteger("BUILD_TIMEOUT_MINUTES", 15) * 60 * 1000,
+  apkRetentionDays: positiveInteger("APK_RETENTION_DAYS", 30),
+  gradleDaemon: process.env.GRADLE_DAEMON?.trim().toLowerCase() !== "false",
+  oauthRedirectHosts: [
+    "google.com",
+    "googleusercontent.com",
+    "claude.ai",
+    "claude.com",
+    "anthropic.com",
+    "chatgpt.com",
+    "openai.com",
+    ...listFromEnv("OAUTH_REDIRECT_HOSTS"),
+  ],
+  oauthAllowAnyRedirect: process.env.OAUTH_ALLOW_ANY_REDIRECT?.trim().toLowerCase() === "true",
+};
+
+export function publicBaseUrl(request: Request) {
+  if (config.publicBaseUrl) return config.publicBaseUrl;
+  const forwardedHost = request.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const host = forwardedHost || request.get("host");
+  if (!host || !/^[A-Za-z0-9.-]+(?::\d{1,5})?$/.test(host)) {
+    throw new Error("The public host could not be determined. Set PUBLIC_BASE_URL.");
+  }
+  const forwardedProtocol = request.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  const isLocal = /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host);
+  const protocol = isLocal && (forwardedProtocol ?? request.protocol) === "http" ? "http" : "https";
+  return `${protocol}://${host}`;
+}
+
+export function mcpUrl(request: Request) {
+  return `${publicBaseUrl(request)}/mcp`;
+}
+
+function digest(value: string) {
+  return createHash("sha256").update(value).digest();
+}
+
+export function serverKeyMatches(candidate: unknown) {
+  if (!config.serverAccessKey) return !config.isProduction;
+  if (typeof candidate !== "string" || !candidate) return false;
+  return timingSafeEqual(digest(candidate.trim()), digest(config.serverAccessKey));
+}

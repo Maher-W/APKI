@@ -40,6 +40,7 @@ export const apkBuildsTable = pgTable(
     errorMessage: text("error_message"),
     fileCount: integer("file_count").notNull(),
     sourceFiles: jsonb("source_files").$type<BuildSourceFile[]>().notNull(),
+    permissions: jsonb("permissions").$type<string[]>().notNull().default([]),
     apkPath: text("apk_path"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()

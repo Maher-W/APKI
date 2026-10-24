@@ -28,12 +28,31 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+  /server-info:
+    get:
+      operationId: getServerInfo
+      tags: [health]
+      summary: Public server details
+      description: Lets the phone app confirm the address points at an APK Builder server.
+      responses:
+        "200":
+          description: Server details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServerInfo"
   /mcp/sessions:
     post:
       operationId: createMcpSession
       tags: [mcp]
-      summary: Create a private Gemini MCP connection
-      description: Creates a random, revocable connection token for this installation.
+      summary: Create a private phone connection
+      description: Creates a random, revocable connection token for this installation. Requires the server access key.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/McpSessionRequest"
       responses:
         "201":
           description: MCP connection created
@@ -41,6 +60,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/McpSessionCreated"
+        "403":
+          description: Server access key missing or wrong
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Server has no access key configured
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "429":
           description: Too many session requests
           content:
@@ -82,11 +113,77 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+  /mcp/pairing-code:
+    post:
+      operationId: createPairingCode
+      tags: [mcp]
+      summary: Create a one-time pairing code
+      description: The code is typed into the OAuth approval page when an AI app connects. It expires after 10 minutes.
+      security:
+        - bearerAuth: []
+      responses:
+        "201":
+          description: Pairing code created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PairingCode"
+        "401":
+          description: Invalid or missing connection token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /mcp/connections:
+    get:
+      operationId: getMcpConnections
+      tags: [mcp]
+      summary: List AI apps connected through OAuth
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Connected AI apps
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/McpConnection"
+        "401":
+          description: Invalid or missing connection token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /mcp/connections/{connectionId}:
+    delete:
+      operationId: deleteMcpConnection
+      tags: [mcp]
+      summary: Disconnect one AI app
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: connectionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Disconnected
+        "404":
+          description: Connection not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /mcp/v1/{token}:
     post:
       operationId: callMcpEndpoint
       tags: [mcp]
-      summary: Gemini Streamable HTTP MCP endpoint
+      summary: Token-in-URL MCP endpoint for clients without OAuth
       parameters:
         - name: token
           in: path
@@ -219,6 +316,11 @@ components:
         endpoint:
           type: string
           format: uri
+          description: MCP URL with the private token, for clients that cannot sign in with OAuth.
+        mcpUrl:
+          type: string
+          format: uri
+          description: OAuth-protected MCP URL to add in Gemini, Claude, or ChatGPT.
         supportedFrameworks:
           type: array
           items:
@@ -226,7 +328,7 @@ components:
         createdAt:
           type: string
           format: date-time
-      required: [id, endpoint, supportedFrameworks, createdAt]
+      required: [id, endpoint, mcpUrl, supportedFrameworks, createdAt]
     McpSessionCreated:
       allOf:
         - $ref: "#/components/schemas/McpSession"
@@ -235,6 +337,58 @@ components:
             token:
               type: string
           required: [token]
+    McpSessionRequest:
+      type: object
+      properties:
+        serverKey:
+          type: string
+          description: The SERVER_ACCESS_KEY configured on the server.
+    ServerInfo:
+      type: object
+      properties:
+        name:
+          type: string
+        version:
+          type: string
+        mcpUrl:
+          type: string
+          format: uri
+        requiresServerKey:
+          type: boolean
+        acceptsNewConnections:
+          type: boolean
+        supportedFrameworks:
+          type: array
+          items:
+            type: string
+      required: [name, version, mcpUrl, requiresServerKey, acceptsNewConnections, supportedFrameworks]
+    PairingCode:
+      type: object
+      properties:
+        code:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+        mcpUrl:
+          type: string
+          format: uri
+      required: [code, expiresAt, mcpUrl]
+    McpConnection:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        clientName:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        lastUsedAt:
+          type: string
+          format: date-time
+      required: [id, clientName, createdAt, lastUsedAt]
     BuildSummary:
       type: object
       properties:

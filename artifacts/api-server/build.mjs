@@ -28,6 +28,8 @@ async function buildAll() {
     // - uses native modules and loads them dynamically (e.g. sharp)
     // - use path traversal to read files (e.g. @google-cloud/secret-manager loads sibling .proto files)
     external: [
+      // PGlite loads its WebAssembly files next to its own module, so it must stay in node_modules.
+      "@electric-sql/pglite",
       "*.node",
       "sharp",
       "better-sqlite3",

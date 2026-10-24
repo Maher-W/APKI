@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -17,431 +17,481 @@ import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { useQueryClient } from '@tanstack/react-query';
 import {
+  getGetMcpConnectionsQueryKey,
   getGetMcpSessionQueryKey,
   useCreateMcpSession,
+  useCreatePairingCode,
+  useDeleteMcpConnection,
   useDeleteMcpSession,
+  useGetMcpConnections,
   useGetMcpSession,
+  type PairingCode,
 } from '@workspace/api-client-react';
 import { useColors } from '@/hooks/useColors';
-import { useMcpSessionToken } from '@/contexts/McpSessionContext';
+import { normalizeApiBaseUrl, useMcpSessionToken } from '@/contexts/McpSessionContext';
 
 const steps = [
   {
-    number: '1',
-    title: 'Publish the cloud MCP server',
+    title: 'Open Gemini on the web',
     detail:
-      'The MCP service must have a stable public HTTPS address. A server running only on your phone cannot reliably receive Gemini requests.',
+      'On a computer (or your phone browser), open gemini.google.com → Settings → Connected apps → Add a custom app. Custom apps can only be added on the web; they then work in the Gemini phone app too.',
   },
   {
-    number: '2',
-    title: 'Add it in Gemini',
-    detail:
-      'In Gemini, add a remote MCP server and paste the HTTPS address below. The server gives Gemini tools to submit an Android project.',
+    title: 'Paste the MCP URL',
+    detail: 'Paste the MCP URL shown above and continue. Gemini opens an APK Builder sign-in page.',
   },
   {
-    number: '3',
-    title: 'Ask Gemini to build',
+    title: 'Enter the pairing code',
+    detail: 'Tap Get pairing code here and type the code into that page. The code works once and expires after 10 minutes.',
+  },
+  {
+    title: 'Ask Gemini for an app',
     detail:
-      'Ask Gemini for a native Android Kotlin or Java app. It sends source files to the cloud builder; APKs appear in Builds.',
+      'For example: "Using APK Builder, make me an Android app that tracks my water intake." Finished APKs appear in Builds, ready to install.',
   },
 ];
+
+function errorText(error: unknown, fallback: string) {
+  return error instanceof Error ? error.message : fallback;
+}
+
+async function copy(value: string) {
+  await Clipboard.setStringAsync(value);
+  await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
+}
+
+function confirm(title: string, message: string, action: string, onConfirm: () => void) {
+  if (Platform.OS === 'web') {
+    if (window.confirm(`${title}\n\n${message}`)) onConfirm();
+    return;
+  }
+  Alert.alert(title, message, [
+    { text: 'Cancel', style: 'cancel' },
+    { text: action, style: 'destructive', onPress: onConfirm },
+  ]);
+}
 
 export default function GeminiScreen() {
   const colors = useColors();
   const queryClient = useQueryClient();
-  const {
-    token,
-    serverUrl,
-    loading: tokenLoading,
-    storageError,
-    setToken,
-    setServerUrl,
-  } = useMcpSessionToken();
-  const [copied, setCopied] = useState(false);
+  const { token, serverUrl, serverKey, loading: tokenLoading, storageError, setToken } = useMcpSessionToken();
   const [actionMessage, setActionMessage] = useState<string | null>(null);
-  const [serverMessage, setServerMessage] = useState<string | null>(null);
-  const [serverSaving, setServerSaving] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
+  const [pairing, setPairing] = useState<PairingCode | null>(null);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const createSession = useCreateMcpSession();
   const deleteSession = useDeleteMcpSession();
+  const createPairing = useCreatePairingCode();
+  const deleteConnection = useDeleteMcpConnection();
   const sessionQuery = useGetMcpSession({
+    query: { queryKey: getGetMcpSessionQueryKey(), enabled: Boolean(token), retry: false },
+  });
+  const connectionsQuery = useGetMcpConnections({
     query: {
-      queryKey: getGetMcpSessionQueryKey(),
-      enabled: Boolean(token),
-      retry: false,
+      queryKey: getGetMcpConnectionsQueryKey(),
+      enabled: Boolean(token) && sessionQuery.isSuccess,
+      refetchInterval: pairing ? 4_000 : 20_000,
     },
   });
 
-  const endpoint = sessionQuery.data?.endpoint;
-  const connected = Boolean(token && endpoint?.startsWith('https://'));
+  const session = sessionQuery.data;
+  const connected = Boolean(token && session?.mcpUrl.startsWith('https://'));
+  const connections = connectionsQuery.data ?? [];
 
-  async function saveServerAddress(value: string) {
-    setServerSaving(true);
-    setServerMessage(null);
-    try {
-      await setServerUrl(value);
-      queryClient.clear();
-      setServerMessage('Server address saved. Create a new Gemini connection on this server.');
-    } catch (error) {
-      setServerMessage(
-        error instanceof Error ? error.message : 'Could not save the server address.',
-      );
-    } finally {
-      setServerSaving(false);
-    }
+  async function markCopied(label: string, value: string) {
+    await copy(value);
+    setCopied(label);
+    setTimeout(() => setCopied(null), 2400);
   }
 
-  async function connectGemini() {
+  async function connectPhone() {
     setActionMessage(null);
     try {
-      const created = await createSession.mutateAsync();
+      const created = await createSession.mutateAsync({ data: { serverKey } });
       await setToken(created.token);
       await queryClient.invalidateQueries();
-      setActionMessage('Secure HTTPS connection created. Copy the address into Gemini MCP.');
+      setActionMessage('Phone connected. Now add the MCP URL in Gemini.');
     } catch (error) {
-      setActionMessage(
-        error instanceof Error ? error.message : 'Could not create the connection. Check that the API server is running.',
-      );
+      setActionMessage(errorText(error, 'Could not connect. Check the server address and access key.'));
     }
   }
 
-  async function copyEndpoint() {
-    if (!endpoint || !endpoint.startsWith('https://')) {
-      setActionMessage('The server did not return an HTTPS address. Do not add an HTTP address to Gemini.');
-      return;
+  async function getPairingCode() {
+    setActionMessage(null);
+    try {
+      setPairing(await createPairing.mutateAsync());
+    } catch (error) {
+      setActionMessage(errorText(error, 'Could not create a pairing code.'));
     }
-    await Clipboard.setStringAsync(endpoint);
-    await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    setCopied(true);
-    setActionMessage('HTTPS address copied. Keep it private: it contains your connection token.');
-    setTimeout(() => setCopied(false), 2400);
   }
 
-  async function disconnect() {
-    if (Platform.OS === 'web') {
-      const confirmed = window.confirm('Revoke this Gemini connection? Gemini will no longer be able to submit builds.');
-      if (!confirmed) return;
-      await revokeConnection();
-      return;
-    }
-    Alert.alert(
-      'Revoke Gemini connection?',
-      'Gemini will no longer be able to submit builds using this address.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Revoke', style: 'destructive', onPress: () => void revokeConnection() },
-      ],
+  function revokeConnection() {
+    confirm(
+      'Disconnect this phone?',
+      'All AI apps connected through this phone lose access, and its build history is deleted from the server.',
+      'Disconnect',
+      async () => {
+        try {
+          await deleteSession.mutateAsync();
+        } catch {
+          // The token may already be invalid on the server; forget it locally either way.
+        }
+        await setToken(null);
+        setPairing(null);
+        queryClient.clear();
+        setActionMessage('Phone disconnected. Connect again to use the builder.');
+      },
     );
   }
 
-  async function revokeConnection() {
-    try {
-      await deleteSession.mutateAsync();
-      await setToken(null);
-      await queryClient.clear();
-      setActionMessage('Connection revoked. Create a new one to reconnect Gemini.');
-    } catch (error) {
-      setActionMessage(
-        error instanceof Error ? error.message : 'Could not revoke the server connection. Keep the endpoint private.',
-      );
-    }
+  function removeConnection(id: string, name: string) {
+    confirm(`Disconnect ${name}?`, 'It will no longer be able to build apps on your server.', 'Disconnect', async () => {
+      try {
+        await deleteConnection.mutateAsync({ connectionId: id });
+        await connectionsQuery.refetch();
+      } catch (error) {
+        setActionMessage(errorText(error, 'Could not disconnect the app.'));
+      }
+    });
   }
 
   return (
-    <SafeAreaView
-      edges={['top']}
-      style={[styles.safeArea, { backgroundColor: colors.background }]}
-    >
+    <SafeAreaView edges={['top']} style={[styles.safeArea, { backgroundColor: colors.background }]}>
       <StatusBar barStyle="dark-content" />
       <ScrollView
-        contentContainerStyle={[
-          styles.content,
-          Platform.OS === 'web' && styles.webContent,
-        ]}
+        contentContainerStyle={[styles.content, Platform.OS === 'web' && styles.webContent]}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
       >
         <View style={styles.header}>
           <View style={[styles.heroIcon, { backgroundColor: colors.secondary }]}>
-            <MaterialCommunityIcons
-              name="connection"
-              size={28}
-              color={colors.primary}
-            />
+            <MaterialCommunityIcons name="connection" size={28} color={colors.primary} />
           </View>
-          <Text style={[styles.eyebrow, { color: colors.primary }]}>
-            GEMINI CONNECTION
-          </Text>
-          <Text style={[styles.title, { color: colors.foreground }]}>
-            Link Gemini to your build pipeline.
-          </Text>
+          <Text style={[styles.eyebrow, { color: colors.primary }]}>GEMINI CONNECTION</Text>
+          <Text style={[styles.title, { color: colors.foreground }]}>Link Gemini to your build server.</Text>
           <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>
-            The phone is the control panel. Gemini connects over HTTPS to your
-            configured server, which receives source files and builds the APK.
+            Gemini sends app source code to your server over HTTPS. The server builds the APK, and this phone installs it.
           </Text>
         </View>
 
-        <ServerAddressCard
-          key={serverUrl}
-          serverUrl={serverUrl}
-          disabled={Boolean(token) || tokenLoading}
-          saving={serverSaving}
-          message={serverMessage}
-          onSave={saveServerAddress}
-        />
+        <ServerCard key={`${serverUrl}|${serverKey}`} disabled={Boolean(token) || tokenLoading} />
 
-        <View
-          style={[
-            styles.statusCard,
-            { backgroundColor: colors.card, borderColor: colors.border },
-          ]}
-        >
-          <View style={styles.statusTop}>
+        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <View style={styles.rowCenter}>
             <View
-              style={[
-                styles.statusDot,
-                { backgroundColor: connected ? colors.primary : colors.mutedForeground },
-              ]}
+              style={[styles.statusDot, { backgroundColor: connected ? colors.primary : colors.mutedForeground }]}
             />
-            <Text style={[styles.statusTitle, { color: colors.foreground }]}>
+            <Text style={[styles.cardTitle, { color: colors.foreground }]}>
               {tokenLoading
                 ? 'Checking saved connection'
                 : connected
-                  ? 'Secure HTTPS connection ready'
+                  ? 'Phone connected to the server'
                   : token
                     ? 'Connection needs attention'
-                    : 'Gemini is not connected yet'}
+                    : 'Phone not connected yet'}
             </Text>
           </View>
-          <Text style={[styles.statusDetail, { color: colors.mutedForeground }]}>
-            {connected
-              ? 'Paste this exact URL into Gemini’s remote MCP server settings.'
-              : 'Create a private connection after setting the public HTTPS server you want Gemini to use.'}
-          </Text>
-          <View style={[styles.endpointBox, { backgroundColor: colors.muted }]}>
-            <Text
-              selectable
-              style={[styles.endpointText, { color: colors.foreground }]}
-            >
-              {endpoint ?? (token ? 'Checking secure HTTPS address…' : 'Create a connection to get your HTTPS address')}
-            </Text>
-            {connected ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Copy HTTPS MCP address"
-                testID="copy-endpoint"
-                onPress={copyEndpoint}
-                style={({ pressed }) => [
-                  styles.copyButton,
-                  { backgroundColor: colors.card },
-                  pressed && styles.pressed,
-                ]}
-              >
-                <MaterialCommunityIcons
-                  name={copied ? 'check' : 'content-copy'}
-                  size={18}
-                  color={colors.primary}
-                />
-              </Pressable>
-            ) : null}
-          </View>
+
           {tokenLoading || (token && sessionQuery.isLoading) ? (
             <ActivityIndicator color={colors.primary} />
-          ) : connected ? (
-            <Pressable
-              accessibilityRole="button"
-              testID="revoke-mcp-connection"
-              onPress={disconnect}
-              disabled={deleteSession.isPending}
-              style={({ pressed }) => [
-                styles.actionButton,
-                { borderColor: colors.border },
-                pressed && styles.pressed,
-              ]}
-            >
-              {deleteSession.isPending ? (
-                <ActivityIndicator color={colors.primary} />
+          ) : !connected ? (
+            <>
+              <Text style={[styles.help, { color: colors.mutedForeground }]}>
+                {token
+                  ? 'The server rejected the saved connection. Disconnect, then connect again.'
+                  : 'Save the server address and access key above, then connect this phone.'}
+              </Text>
+              {token ? (
+                <ActionButton label="Disconnect" onPress={revokeConnection} busy={deleteSession.isPending} />
               ) : (
-                <Text style={[styles.actionButtonText, { color: colors.foreground }]}>
-                  Revoke connection
-                </Text>
+                <ActionButton
+                  label="Connect this phone"
+                  primary
+                  testID="create-mcp-connection"
+                  onPress={connectPhone}
+                  busy={createSession.isPending}
+                  disabled={!serverUrl}
+                />
               )}
-            </Pressable>
+            </>
           ) : (
-            <Pressable
-              accessibilityRole="button"
-              testID="create-mcp-connection"
-              onPress={connectGemini}
-              disabled={createSession.isPending || tokenLoading}
-              style={({ pressed }) => [
-                styles.actionButton,
-                { backgroundColor: colors.primary },
-                pressed && styles.pressed,
-              ]}
-            >
-              {createSession.isPending ? (
-                <ActivityIndicator color={colors.primaryForeground} />
-              ) : (
-                <Text style={[styles.actionButtonText, { color: colors.primaryForeground }]}>
-                  {token ? 'Create a new connection' : 'Create secure HTTPS connection'}
+            <>
+              <Text style={[styles.label, { color: colors.mutedForeground }]}>MCP URL FOR GEMINI</Text>
+              <CopyBox
+                value={session!.mcpUrl}
+                copied={copied === 'url'}
+                onCopy={() => void markCopied('url', session!.mcpUrl)}
+                testID="copy-endpoint"
+              />
+
+              {pairing ? (
+                <PairingCodeView pairing={pairing} copied={copied === 'code'} onCopy={() => void markCopied('code', pairing.code)} onExpired={() => setPairing(null)} />
+              ) : null}
+              <ActionButton
+                label={pairing ? 'Get a new pairing code' : 'Get pairing code'}
+                primary={!pairing}
+                testID="get-pairing-code"
+                onPress={getPairingCode}
+                busy={createPairing.isPending}
+              />
+
+              <Text style={[styles.label, { color: colors.mutedForeground }]}>CONNECTED AI APPS</Text>
+              {connections.length === 0 ? (
+                <Text style={[styles.help, { color: colors.mutedForeground }]}>
+                  None yet. After you enter the pairing code in Gemini, it appears here.
                 </Text>
+              ) : (
+                connections.map((connection) => (
+                  <View key={connection.id} style={[styles.connectionRow, { borderColor: colors.border }]}>
+                    <MaterialCommunityIcons name="check-decagram" size={20} color={colors.primary} />
+                    <View style={styles.flex}>
+                      <Text style={[styles.connectionName, { color: colors.foreground }]}>{connection.clientName}</Text>
+                      <Text style={[styles.help, { color: colors.mutedForeground }]}>
+                        Last used {new Date(connection.lastUsedAt).toLocaleString()}
+                      </Text>
+                    </View>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Disconnect ${connection.clientName}`}
+                      onPress={() => removeConnection(connection.id, connection.clientName)}
+                      hitSlop={10}
+                    >
+                      <MaterialCommunityIcons name="close-circle-outline" size={22} color={colors.mutedForeground} />
+                    </Pressable>
+                  </View>
+                ))
               )}
-            </Pressable>
+
+              <Pressable accessibilityRole="button" onPress={() => setShowAdvanced((value) => !value)}>
+                <Text style={[styles.link, { color: colors.primary }]}>
+                  {showAdvanced ? 'Hide advanced options' : 'Advanced: URL for apps without sign-in'}
+                </Text>
+              </Pressable>
+              {showAdvanced ? (
+                <>
+                  <Text style={[styles.help, { color: colors.mutedForeground }]}>
+                    For MCP clients that cannot sign in (for example Gemini CLI). This URL contains your private token: anyone who has it can build on your server.
+                  </Text>
+                  <CopyBox
+                    value={session!.endpoint}
+                    copied={copied === 'legacy'}
+                    onCopy={() => void markCopied('legacy', session!.endpoint)}
+                  />
+                </>
+              ) : null}
+
+              <ActionButton label="Disconnect this phone" testID="revoke-mcp-connection" onPress={revokeConnection} busy={deleteSession.isPending} />
+            </>
           )}
-          {storageError || actionMessage || sessionQuery.isError ? (
-            <Text
-              style={[
-                styles.copiedMessage,
-                {
-                  color: storageError || sessionQuery.isError
-                    ? colors.destructive
-                    : colors.primary,
-                },
-              ]}
-            >
-              {storageError ??
-                actionMessage ??
-                'The saved connection token was rejected. Create a new connection.'}
+
+          {storageError || actionMessage ? (
+            <Text style={[styles.message, { color: storageError ? colors.destructive : colors.primary }]}>
+              {storageError ?? actionMessage}
             </Text>
           ) : null}
         </View>
 
         <View style={styles.stepsHeading}>
-          <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-            How connection works
-          </Text>
-          <Text style={[styles.sectionSubtitle, { color: colors.mutedForeground }]}>
-            Kotlin and Java Android apps are supported first. Flutter and Expo projects are not supported yet.
+          <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Add the server in Gemini</Text>
+          <Text style={[styles.help, { color: colors.mutedForeground }]}>
+            Gemini custom apps need a personal Google account, Keep Activity turned on, and availability in your country. Claude and ChatGPT can use the same MCP URL.
           </Text>
         </View>
 
-        <View style={styles.stepsList}>
+        <View>
           {steps.map((step, index) => (
-            <View key={step.number} style={styles.stepRow}>
+            <View key={step.title} style={styles.stepRow}>
               <View style={styles.stepTrack}>
-                <View
-                  style={[
-                    styles.stepBadge,
-                    {
-                      backgroundColor: colors.secondary,
-                      borderColor: colors.border,
-                    },
-                  ]}
-                >
-                  <Text style={[styles.stepNumber, { color: colors.primary }]}>
-                    {step.number}
-                  </Text>
+                <View style={[styles.stepBadge, { backgroundColor: colors.secondary, borderColor: colors.border }]}>
+                  <Text style={[styles.stepNumber, { color: colors.primary }]}>{index + 1}</Text>
                 </View>
-                {index < steps.length - 1 ? (
-                  <View style={[styles.connector, { backgroundColor: colors.border }]} />
-                ) : null}
+                {index < steps.length - 1 ? <View style={[styles.connector, { backgroundColor: colors.border }]} /> : null}
               </View>
-              <View
-                style={[
-                  styles.stepContent,
-                  index < steps.length - 1 && styles.stepContentSpaced,
-                ]}
-              >
-                <Text style={[styles.stepTitle, { color: colors.foreground }]}>
-                  {step.title}
-                </Text>
-                <Text style={[styles.stepDetail, { color: colors.mutedForeground }]}>
-                  {step.detail}
-                </Text>
+              <View style={[styles.stepContent, index < steps.length - 1 && styles.stepContentSpaced]}>
+                <Text style={[styles.stepTitle, { color: colors.foreground }]}>{step.title}</Text>
+                <Text style={[styles.help, { color: colors.mutedForeground }]}>{step.detail}</Text>
               </View>
             </View>
           ))}
-        </View>
-
-        <View style={[styles.securityCard, { backgroundColor: colors.secondary }]}>
-          <MaterialCommunityIcons
-            name="shield-lock-outline"
-            size={20}
-            color={colors.primary}
-          />
-          <Text style={[styles.securityText, { color: colors.secondaryForeground }]}>
-            The URL contains a private access token. Anyone who gets it can submit builds, so share it only with Gemini.
-          </Text>
         </View>
       </ScrollView>
     </SafeAreaView>
   );
 }
 
-function ServerAddressCard({
-  serverUrl,
-  disabled,
-  saving,
-  message,
-  onSave,
-}: {
-  serverUrl: string;
-  disabled: boolean;
-  saving: boolean;
-  message: string | null;
-  onSave: (value: string) => Promise<void>;
-}) {
+function ServerCard({ disabled }: { disabled: boolean }) {
   const colors = useColors();
-  const [draft, setDraft] = useState(serverUrl);
+  const queryClient = useQueryClient();
+  const { serverUrl, serverKey, setServer } = useMcpSessionToken();
+  const [urlDraft, setUrlDraft] = useState(serverUrl);
+  const [keyDraft, setKeyDraft] = useState(serverKey);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState<{ text: string; ok: boolean } | null>(null);
+
+  async function save() {
+    setSaving(true);
+    setMessage(null);
+    try {
+      const origin = normalizeApiBaseUrl(urlDraft);
+      const response = await fetch(`${origin}/api/server-info`);
+      const info = response.ok ? ((await response.json()) as { name?: string; version?: string; requiresServerKey?: boolean }) : null;
+      if (!info || info.name !== 'Gemini APK Builder') {
+        throw new Error(`No APK Builder server answered at ${origin} (HTTP ${response.status}).`);
+      }
+      if (info.requiresServerKey && !keyDraft.trim()) {
+        throw new Error('This server needs its access key. Enter the key from the server setup.');
+      }
+      await setServer(origin, keyDraft);
+      queryClient.clear();
+      setMessage({ text: `Server found (version ${info.version}). Now connect this phone.`, ok: true });
+    } catch (error) {
+      setMessage({
+        text: error instanceof Error && error.message !== 'Network request failed'
+          ? error.message
+          : 'The server could not be reached. Check the address and that the server is running.',
+        ok: false,
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
 
   return (
-    <View style={[styles.serverCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-      <View style={styles.serverHeading}>
+    <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+      <View style={styles.rowCenter}>
         <MaterialCommunityIcons name="server-network" size={21} color={colors.primary} />
-        <Text style={[styles.serverTitle, { color: colors.foreground }]}>Build server</Text>
+        <Text style={[styles.cardTitle, { color: colors.foreground }]}>Build server</Text>
       </View>
-      <Text style={[styles.serverHelp, { color: colors.mutedForeground }]}>
-        Enter the public HTTPS origin. The app adds /api automatically. Example: https://builder.example.com
+      <Text style={[styles.help, { color: colors.mutedForeground }]}>
+        The public HTTPS address of your server, for example https://gemini.example.com, and the access key shown when the server was installed.
       </Text>
       <TextInput
         accessibilityLabel="Build server HTTPS address"
         testID="build-server-url"
-        value={draft}
-        onChangeText={setDraft}
+        value={urlDraft}
+        onChangeText={setUrlDraft}
         editable={!disabled && !saving}
         autoCapitalize="none"
         autoCorrect={false}
         keyboardType="url"
-        placeholder="https://builder.example.com"
+        placeholder="https://gemini.example.com"
         placeholderTextColor={colors.mutedForeground}
-        selectTextOnFocus
-        style={[
-          styles.serverInput,
-          {
-            color: colors.foreground,
-            backgroundColor: colors.muted,
-            borderColor: colors.border,
-          },
-          disabled && styles.serverInputDisabled,
-        ]}
+        style={[styles.input, { color: colors.foreground, backgroundColor: colors.muted, borderColor: colors.border }, disabled && styles.disabled]}
+      />
+      <TextInput
+        accessibilityLabel="Server access key"
+        testID="build-server-key"
+        value={keyDraft}
+        onChangeText={setKeyDraft}
+        editable={!disabled && !saving}
+        autoCapitalize="none"
+        autoCorrect={false}
+        secureTextEntry
+        placeholder="Server access key"
+        placeholderTextColor={colors.mutedForeground}
+        style={[styles.input, { color: colors.foreground, backgroundColor: colors.muted, borderColor: colors.border }, disabled && styles.disabled]}
       />
       {disabled ? (
-        <Text style={[styles.serverHelp, { color: colors.mutedForeground }]}>
-          Revoke the current Gemini connection before switching servers.
-        </Text>
+        <Text style={[styles.help, { color: colors.mutedForeground }]}>Disconnect this phone before changing servers.</Text>
       ) : (
-        <Pressable
-          accessibilityRole="button"
-          testID="save-build-server"
-          onPress={() => void onSave(draft)}
-          disabled={saving || !draft.trim()}
-          style={({ pressed }) => [
-            styles.serverSaveButton,
-            { backgroundColor: colors.secondary },
-            (pressed || saving) && styles.pressed,
-          ]}
-        >
-          {saving ? (
-            <ActivityIndicator size="small" color={colors.primary} />
-          ) : (
-            <Text style={[styles.serverSaveText, { color: colors.primary }]}>
-              Save server address
-            </Text>
-          )}
-        </Pressable>
+        <ActionButton label="Save and check server" testID="save-build-server" onPress={save} busy={saving} disabled={!urlDraft.trim()} />
       )}
       {message ? (
-        <Text style={[styles.serverMessage, { color: colors.primary }]}>{message}</Text>
+        <Text style={[styles.message, { color: message.ok ? colors.primary : colors.destructive }]}>{message.text}</Text>
       ) : null}
     </View>
+  );
+}
+
+function PairingCodeView({
+  pairing,
+  copied,
+  onCopy,
+  onExpired,
+}: {
+  pairing: PairingCode;
+  copied: boolean;
+  onCopy: () => void;
+  onExpired: () => void;
+}) {
+  const colors = useColors();
+  const expiresAt = new Date(pairing.expiresAt).getTime();
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, []);
+  const remaining = Math.max(0, Math.round((expiresAt - now) / 1000));
+  useEffect(() => {
+    if (remaining === 0) onExpired();
+  }, [remaining, onExpired]);
+
+  return (
+    <View style={[styles.pairingBox, { backgroundColor: colors.secondary }]}>
+      <Text style={[styles.label, { color: colors.mutedForeground }]}>PAIRING CODE</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel="Copy pairing code" onPress={onCopy} style={styles.rowCenter}>
+        <Text selectable style={[styles.pairingCode, { color: colors.foreground }]}>{pairing.code}</Text>
+        <MaterialCommunityIcons name={copied ? 'check' : 'content-copy'} size={20} color={colors.primary} />
+      </Pressable>
+      <Text style={[styles.help, { color: colors.mutedForeground }]}>
+        Expires in {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, '0')}. Enter it on the APK Builder page that Gemini opens.
+      </Text>
+    </View>
+  );
+}
+
+function CopyBox({ value, copied, onCopy, testID }: { value: string; copied: boolean; onCopy: () => void; testID?: string }) {
+  const colors = useColors();
+  return (
+    <View style={[styles.copyBox, { backgroundColor: colors.muted }]}>
+      <Text selectable style={[styles.copyText, { color: colors.foreground }]}>{value}</Text>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Copy"
+        testID={testID}
+        onPress={onCopy}
+        style={({ pressed }) => [styles.copyButton, { backgroundColor: colors.card }, pressed && styles.pressed]}
+      >
+        <MaterialCommunityIcons name={copied ? 'check' : 'content-copy'} size={18} color={colors.primary} />
+      </Pressable>
+    </View>
+  );
+}
+
+function ActionButton({
+  label,
+  onPress,
+  busy,
+  disabled,
+  primary,
+  testID,
+}: {
+  label: string;
+  onPress: () => void;
+  busy?: boolean;
+  disabled?: boolean;
+  primary?: boolean;
+  testID?: string;
+}) {
+  const colors = useColors();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      testID={testID}
+      onPress={onPress}
+      disabled={busy || disabled}
+      style={({ pressed }) => [
+        styles.actionButton,
+        primary ? { backgroundColor: colors.primary, borderColor: colors.primary } : { borderColor: colors.border },
+        (pressed || disabled) && styles.pressed,
+      ]}
+    >
+      {busy ? (
+        <ActivityIndicator color={primary ? colors.primaryForeground : colors.primary} />
+      ) : (
+        <Text style={[styles.actionButtonText, { color: primary ? colors.primaryForeground : colors.foreground }]}>{label}</Text>
+      )}
+    </Pressable>
   );
 }
 
@@ -450,34 +500,32 @@ const styles = StyleSheet.create({
   content: { paddingHorizontal: 22, paddingBottom: 28, gap: 23 },
   webContent: { paddingTop: 67, paddingBottom: 34, maxWidth: 600, width: '100%', alignSelf: 'center' },
   header: { paddingTop: 10, gap: 9 },
-  serverCard: { borderWidth: 1, borderRadius: 22, padding: 16, gap: 10 },
-  serverHeading: { flexDirection: 'row', alignItems: 'center', gap: 9 },
-  serverTitle: { fontSize: 14, fontWeight: '700' },
-  serverHelp: { fontSize: 12, lineHeight: 18 },
-  serverInput: { minHeight: 46, borderWidth: 1, borderRadius: 13, paddingHorizontal: 12, fontSize: 13 },
-  serverInputDisabled: { opacity: 0.6 },
-  serverSaveButton: { minHeight: 42, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
-  serverSaveText: { fontSize: 13, fontWeight: '700' },
-  serverMessage: { fontSize: 12, fontWeight: '600' },
   heroIcon: { width: 58, height: 58, borderRadius: 21, alignItems: 'center', justifyContent: 'center', marginBottom: 5 },
   eyebrow: { fontSize: 11, fontWeight: '800', letterSpacing: 1.15 },
   title: { fontSize: 30, lineHeight: 36, fontWeight: '700', letterSpacing: -0.6 },
   subtitle: { fontSize: 14, lineHeight: 21, maxWidth: 380 },
-  statusCard: { borderWidth: 1, borderRadius: 24, padding: 17, gap: 11 },
-  statusTop: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+  card: { borderWidth: 1, borderRadius: 22, padding: 16, gap: 11 },
+  rowCenter: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+  flex: { flex: 1 },
+  cardTitle: { fontSize: 14, fontWeight: '700' },
   statusDot: { width: 9, height: 9, borderRadius: 5 },
-  statusTitle: { fontSize: 14, fontWeight: '700' },
-  statusDetail: { fontSize: 12, lineHeight: 18 },
-  endpointBox: { minHeight: 50, borderRadius: 15, paddingLeft: 13, paddingRight: 6, flexDirection: 'row', alignItems: 'center', gap: 8 },
-  endpointText: { flex: 1, fontSize: 12, fontFamily: 'monospace' },
+  help: { fontSize: 12, lineHeight: 18 },
+  label: { fontSize: 11, fontWeight: '800', letterSpacing: 0.9, marginTop: 4 },
+  input: { minHeight: 46, borderWidth: 1, borderRadius: 13, paddingHorizontal: 12, fontSize: 13 },
+  disabled: { opacity: 0.6 },
+  message: { fontSize: 12, fontWeight: '600' },
+  link: { fontSize: 12, fontWeight: '700', marginTop: 4 },
+  copyBox: { minHeight: 50, borderRadius: 15, paddingLeft: 13, paddingRight: 6, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  copyText: { flex: 1, fontSize: 12, fontFamily: 'monospace', paddingVertical: 8 },
   copyButton: { height: 38, width: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  copiedMessage: { fontSize: 12, fontWeight: '600', marginTop: -5 },
+  pairingBox: { borderRadius: 16, padding: 14, gap: 6 },
+  pairingCode: { fontSize: 30, fontWeight: '800', letterSpacing: 4, fontFamily: 'monospace' },
+  connectionRow: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderRadius: 14, padding: 10 },
+  connectionName: { fontSize: 13, fontWeight: '700' },
   actionButton: { minHeight: 44, borderRadius: 14, borderWidth: 1, paddingHorizontal: 15, alignItems: 'center', justifyContent: 'center' },
   actionButtonText: { fontSize: 13, fontWeight: '700' },
   stepsHeading: { gap: 5, marginTop: 2 },
   sectionTitle: { fontSize: 18, fontWeight: '700' },
-  sectionSubtitle: { fontSize: 12 },
-  stepsList: { gap: 0 },
   stepRow: { flexDirection: 'row', gap: 13 },
   stepTrack: { alignItems: 'center', width: 30 },
   stepBadge: { width: 28, height: 28, borderRadius: 10, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
@@ -486,8 +534,5 @@ const styles = StyleSheet.create({
   stepContent: { flex: 1, gap: 5, paddingTop: 2 },
   stepContentSpaced: { paddingBottom: 24 },
   stepTitle: { fontSize: 14, lineHeight: 19, fontWeight: '700' },
-  stepDetail: { fontSize: 12, lineHeight: 18 },
-  securityCard: { borderRadius: 18, padding: 14, flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  securityText: { flex: 1, fontSize: 12, lineHeight: 18 },
   pressed: { opacity: 0.75 },
 });

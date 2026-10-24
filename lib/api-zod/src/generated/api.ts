@@ -18,12 +18,31 @@ export const HealthCheckResponse = zod.object({
 
 
 /**
- * Creates a random, revocable connection token for this installation.
- * @summary Create a private Gemini MCP connection
+ * Lets the phone app confirm the address points at an APK Builder server.
+ * @summary Public server details
  */
+export const GetServerInfoResponse = zod.object({
+  "name": zod.string(),
+  "version": zod.string(),
+  "mcpUrl": zod.string().url(),
+  "requiresServerKey": zod.boolean(),
+  "acceptsNewConnections": zod.boolean(),
+  "supportedFrameworks": zod.array(zod.string())
+})
+
+
+/**
+ * Creates a random, revocable connection token for this installation. Requires the server access key.
+ * @summary Create a private phone connection
+ */
+export const CreateMcpSessionBody = zod.object({
+  "serverKey": zod.string().optional().describe('The SERVER_ACCESS_KEY configured on the server.')
+})
+
 export const CreateMcpSessionResponse = zod.object({
   "id": zod.string().uuid(),
-  "endpoint": zod.string().url(),
+  "endpoint": zod.string().url().describe('MCP URL with the private token, for clients that cannot sign in with OAuth.'),
+  "mcpUrl": zod.string().url().describe('OAuth-protected MCP URL to add in Gemini, Claude, or ChatGPT.'),
   "supportedFrameworks": zod.array(zod.string()),
   "createdAt": zod.coerce.date()
 }).and(zod.object({
@@ -36,7 +55,8 @@ export const CreateMcpSessionResponse = zod.object({
  */
 export const GetMcpSessionResponse = zod.object({
   "id": zod.string().uuid(),
-  "endpoint": zod.string().url(),
+  "endpoint": zod.string().url().describe('MCP URL with the private token, for clients that cannot sign in with OAuth.'),
+  "mcpUrl": zod.string().url().describe('OAuth-protected MCP URL to add in Gemini, Claude, or ChatGPT.'),
   "supportedFrameworks": zod.array(zod.string()),
   "createdAt": zod.coerce.date()
 })
@@ -49,7 +69,40 @@ export const DeleteMcpSessionResponse = zod.void()
 
 
 /**
- * @summary Gemini Streamable HTTP MCP endpoint
+ * The code is typed into the OAuth approval page when an AI app connects. It expires after 10 minutes.
+ * @summary Create a one-time pairing code
+ */
+export const CreatePairingCodeResponse = zod.object({
+  "code": zod.string(),
+  "expiresAt": zod.coerce.date(),
+  "mcpUrl": zod.string().url()
+})
+
+
+/**
+ * @summary List AI apps connected through OAuth
+ */
+export const GetMcpConnectionsResponseItem = zod.object({
+  "id": zod.string().uuid(),
+  "clientName": zod.string(),
+  "createdAt": zod.coerce.date(),
+  "lastUsedAt": zod.coerce.date()
+})
+export const GetMcpConnectionsResponse = zod.array(GetMcpConnectionsResponseItem)
+
+
+/**
+ * @summary Disconnect one AI app
+ */
+export const DeleteMcpConnectionParams = zod.object({
+  "connectionId": zod.coerce.string().uuid()
+})
+
+export const DeleteMcpConnectionResponse = zod.void()
+
+
+/**
+ * @summary Token-in-URL MCP endpoint for clients without OAuth
  */
 export const CallMcpEndpointParams = zod.object({
   "token": zod.coerce.string()

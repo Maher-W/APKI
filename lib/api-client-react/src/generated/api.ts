@@ -23,10 +23,14 @@ import type {
   BuildSummary,
   ErrorResponse,
   HealthStatus,
+  McpConnection,
   McpProtocolRequest,
   McpProtocolResponse,
   McpSession,
-  McpSessionCreated
+  McpSessionCreated,
+  McpSessionRequest,
+  PairingCode,
+  ServerInfo
 } from './api.schemas';
 
 import { customFetch } from '../custom-fetch';
@@ -134,6 +138,84 @@ export function useHealthCheck<TData = Awaited<ReturnType<typeof healthCheck>>, 
 
 
 
+export const getGetServerInfoUrl = () => {
+
+
+
+
+  return `/api/server-info`
+}
+
+/**
+ * Lets the phone app confirm the address points at an APK Builder server.
+ * @summary Public server details
+ */
+export const getServerInfo = async ( options?: Parameters<typeof customFetch>[1]): Promise<ServerInfo> => {
+
+  return customFetch<ServerInfo>(getGetServerInfoUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetServerInfoQueryKey = () => {
+    return [
+    `/api/server-info`
+    ] as const;
+    }
+
+
+export const getGetServerInfoQueryOptions = <TData = Awaited<ReturnType<typeof getServerInfo>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getServerInfo>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetServerInfoQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getServerInfo>>> = ({ signal }) => getServerInfo({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getServerInfo>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetServerInfoQueryResult = NonNullable<Awaited<ReturnType<typeof getServerInfo>>>
+export type GetServerInfoQueryError = ErrorType<unknown>
+
+
+/**
+ * @summary Public server details
+ */
+
+export function useGetServerInfo<TData = Awaited<ReturnType<typeof getServerInfo>>, TError = ErrorType<unknown>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getServerInfo>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetServerInfoQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export const getCreateMcpSessionUrl = () => {
 
 
@@ -143,17 +225,31 @@ export const getCreateMcpSessionUrl = () => {
 }
 
 /**
- * Creates a random, revocable connection token for this installation.
- * @summary Create a private Gemini MCP connection
+ * Creates a random, revocable connection token for this installation. Requires the server access key.
+ * @summary Create a private phone connection
  */
-export const createMcpSession = async ( options?: Parameters<typeof customFetch>[1]): Promise<McpSessionCreated> => {
+export const createMcpSession = async (mcpSessionRequest?: McpSessionRequest, options?: Parameters<typeof customFetch>[1]): Promise<McpSessionCreated> => {
 
-  return customFetch<McpSessionCreated>(getCreateMcpSessionUrl(),
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<McpSessionCreated>(getCreateMcpSessionUrl(),
   {
     ...options,
-    method: 'POST'
-
-
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(mcpSessionRequest)
   }
 );}
 
@@ -164,8 +260,8 @@ export const createMcpSession = async ( options?: Parameters<typeof customFetch>
 export const getCreateMcpSessionMutationKey = () => ['createMcpSession'] as const;
 
 export const getCreateMcpSessionMutationOptions = <TError = ErrorType<ErrorResponse>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createMcpSession>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof createMcpSession>>, TError,void, TContext> => {
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createMcpSession>>, TError,CreateMcpSessionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createMcpSession>>, TError,CreateMcpSessionMutationVariables, TContext> => {
 
 const mutationKey = getCreateMcpSessionMutationKey();
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -177,10 +273,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createMcpSession>>, void> = () => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createMcpSession>>, CreateMcpSessionMutationVariables> = (props) => {
+          const {data} = props ?? {};
 
-
-          return  createMcpSession(requestOptions)
+          return  createMcpSession(data,requestOptions)
         }
 
 
@@ -191,19 +287,19 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
   return  { mutationFn, ...mutationOptions }}
 
     export type CreateMcpSessionMutationResult = NonNullable<Awaited<ReturnType<typeof createMcpSession>>>
-
+    export type CreateMcpSessionMutationBody = BodyType<McpSessionRequest> | undefined
     export type CreateMcpSessionMutationError = ErrorType<ErrorResponse>
-
+    export type CreateMcpSessionMutationVariables = {data?: BodyType<McpSessionRequest>}
 
     /**
- * @summary Create a private Gemini MCP connection
+ * @summary Create a private phone connection
  */
 export const useCreateMcpSession = <TError = ErrorType<ErrorResponse>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createMcpSession>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createMcpSession>>, TError,CreateMcpSessionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
         Awaited<ReturnType<typeof createMcpSession>>,
         TError,
-        void,
+        CreateMcpSessionMutationVariables,
         TContext
       > => {
       return useMutation(getCreateMcpSessionMutationOptions(options));
@@ -360,6 +456,232 @@ export const useDeleteMcpSession = <TError = ErrorType<ErrorResponse>,
       return useMutation(getDeleteMcpSessionMutationOptions(options));
     }
 
+export const getCreatePairingCodeUrl = () => {
+
+
+
+
+  return `/api/mcp/pairing-code`
+}
+
+/**
+ * The code is typed into the OAuth approval page when an AI app connects. It expires after 10 minutes.
+ * @summary Create a one-time pairing code
+ */
+export const createPairingCode = async ( options?: Parameters<typeof customFetch>[1]): Promise<PairingCode> => {
+
+  return customFetch<PairingCode>(getCreatePairingCodeUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getCreatePairingCodeMutationKey = () => ['createPairingCode'] as const;
+
+export const getCreatePairingCodeMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createPairingCode>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createPairingCode>>, TError,void, TContext> => {
+
+const mutationKey = getCreatePairingCodeMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createPairingCode>>, void> = () => {
+
+
+          return  createPairingCode(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreatePairingCodeMutationResult = NonNullable<Awaited<ReturnType<typeof createPairingCode>>>
+
+    export type CreatePairingCodeMutationError = ErrorType<ErrorResponse>
+
+
+    /**
+ * @summary Create a one-time pairing code
+ */
+export const useCreatePairingCode = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createPairingCode>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof createPairingCode>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getCreatePairingCodeMutationOptions(options));
+    }
+
+export const getGetMcpConnectionsUrl = () => {
+
+
+
+
+  return `/api/mcp/connections`
+}
+
+/**
+ * @summary List AI apps connected through OAuth
+ */
+export const getMcpConnections = async ( options?: Parameters<typeof customFetch>[1]): Promise<McpConnection[]> => {
+
+  return customFetch<McpConnection[]>(getGetMcpConnectionsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetMcpConnectionsQueryKey = () => {
+    return [
+    `/api/mcp/connections`
+    ] as const;
+    }
+
+
+export const getGetMcpConnectionsQueryOptions = <TData = Awaited<ReturnType<typeof getMcpConnections>>, TError = ErrorType<ErrorResponse>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getMcpConnections>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetMcpConnectionsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getMcpConnections>>> = ({ signal }) => getMcpConnections({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getMcpConnections>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetMcpConnectionsQueryResult = NonNullable<Awaited<ReturnType<typeof getMcpConnections>>>
+export type GetMcpConnectionsQueryError = ErrorType<ErrorResponse>
+
+
+/**
+ * @summary List AI apps connected through OAuth
+ */
+
+export function useGetMcpConnections<TData = Awaited<ReturnType<typeof getMcpConnections>>, TError = ErrorType<ErrorResponse>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getMcpConnections>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetMcpConnectionsQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getDeleteMcpConnectionUrl = (connectionId: string,) => {
+
+
+
+
+  return `/api/mcp/connections/${connectionId}`
+}
+
+/**
+ * @summary Disconnect one AI app
+ */
+export const deleteMcpConnection = async (connectionId: string, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getDeleteMcpConnectionUrl(connectionId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteMcpConnectionMutationKey = () => ['deleteMcpConnection'] as const;
+
+export const getDeleteMcpConnectionMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteMcpConnection>>, TError,DeleteMcpConnectionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteMcpConnection>>, TError,DeleteMcpConnectionMutationVariables, TContext> => {
+
+const mutationKey = getDeleteMcpConnectionMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteMcpConnection>>, DeleteMcpConnectionMutationVariables> = (props) => {
+          const {connectionId} = props ?? {};
+
+          return  deleteMcpConnection(connectionId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteMcpConnectionMutationResult = NonNullable<Awaited<ReturnType<typeof deleteMcpConnection>>>
+
+    export type DeleteMcpConnectionMutationError = ErrorType<ErrorResponse>
+    export type DeleteMcpConnectionMutationVariables = {connectionId: string}
+
+    /**
+ * @summary Disconnect one AI app
+ */
+export const useDeleteMcpConnection = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteMcpConnection>>, TError,DeleteMcpConnectionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof deleteMcpConnection>>,
+        TError,
+        DeleteMcpConnectionMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteMcpConnectionMutationOptions(options));
+    }
+
 export const getCallMcpEndpointUrl = (token: string,) => {
 
 
@@ -369,7 +691,7 @@ export const getCallMcpEndpointUrl = (token: string,) => {
 }
 
 /**
- * @summary Gemini Streamable HTTP MCP endpoint
+ * @summary Token-in-URL MCP endpoint for clients without OAuth
  */
 export const callMcpEndpoint = async (token: string,
     mcpProtocolRequest: McpProtocolRequest, options?: Parameters<typeof customFetch>[1]): Promise<McpProtocolResponse | void> => {
@@ -436,7 +758,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type CallMcpEndpointMutationVariables = {token: string;data: BodyType<McpProtocolRequest>}
 
     /**
- * @summary Gemini Streamable HTTP MCP endpoint
+ * @summary Token-in-URL MCP endpoint for clients without OAuth
  */
 export const useCallMcpEndpoint = <TError = ErrorType<ErrorResponse>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof callMcpEndpoint>>, TError,CallMcpEndpointMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}

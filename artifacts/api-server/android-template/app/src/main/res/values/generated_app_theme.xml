@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Supplied by the builder; the generated manifest uses this theme. -->
+    <style name="Theme.GeneratedApp" parent="Theme.Material3.DayNight.NoActionBar" />
+</resources>

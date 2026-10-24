@@ -50,7 +50,7 @@ export default function HomeScreen() {
   const buildsQuery = useGetBuilds({
     query: { queryKey: getGetBuildsQueryKey(), enabled: Boolean(token) },
   });
-  const connected = Boolean(sessionQuery.data?.endpoint.startsWith('https://'));
+  const connected = Boolean(sessionQuery.data?.mcpUrl.startsWith('https://'));
   const latestBuild = buildsQuery.data?.[0];
 
   return (

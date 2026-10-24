@@ -1,34 +1,14 @@
 #!/usr/bin/env bash
+# Creates generated-artifacts/gemini-apk-builder-server.tar.gz and .zip from the
+# committed project (git archive), for copying to a server. Commit first.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-STAGE_DIR="$(mktemp -d)"
 OUTPUT_DIR="$ROOT_DIR/generated-artifacts"
-ARCHIVE="$OUTPUT_DIR/gemini-apk-builder-server.tar.gz"
+mkdir -p "$OUTPUT_DIR"
 
-cleanup() {
-  rm -rf "$STAGE_DIR"
-}
-trap cleanup EXIT
-
-mkdir -p "$STAGE_DIR/gemini-apk-builder" "$OUTPUT_DIR"
-cp "$ROOT_DIR/package.json" \
-  "$ROOT_DIR/pnpm-lock.yaml" \
-  "$ROOT_DIR/pnpm-workspace.yaml" \
-  "$ROOT_DIR/.npmrc" \
-  "$ROOT_DIR/tsconfig.base.json" \
-  "$STAGE_DIR/gemini-apk-builder/"
-
-tar -C "$ROOT_DIR" \
-  --exclude='node_modules' \
-  --exclude='dist' \
-  --exclude='*.tsbuildinfo' \
-  -cf - \
-  artifacts/api-server \
-  lib/api-zod \
-  lib/db \
-  deploy/self-host \
-  | tar -C "$STAGE_DIR/gemini-apk-builder" -xf -
-
-tar -C "$STAGE_DIR" -czf "$ARCHIVE" gemini-apk-builder
-printf 'Created %s\n' "$ARCHIVE"
+git -C "$ROOT_DIR" archive --format=tar.gz --prefix=gemini-apk-builder-server/ \
+  -o "$OUTPUT_DIR/gemini-apk-builder-server.tar.gz" HEAD
+git -C "$ROOT_DIR" archive --format=zip --prefix=gemini-apk-builder-server/ \
+  -o "$OUTPUT_DIR/gemini-apk-builder-server.zip" HEAD
+printf 'Created %s and .zip\n' "$OUTPUT_DIR/gemini-apk-builder-server.tar.gz"

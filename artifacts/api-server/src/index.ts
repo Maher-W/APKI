@@ -1,6 +1,10 @@
+// Must stay the first import: it fills process.env before any module reads it.
+import "./load-env";
+import { databaseDescription, prepareDatabase } from "@workspace/db";
 import app from "./app";
+import { config, SERVER_VERSION } from "./lib/config";
 import { logger } from "./lib/logger";
-import { resumeInterruptedBuilds } from "./lib/native-android-builder";
+import { cleanupBuildFiles, resumeInterruptedBuilds } from "./lib/native-android-builder";
 
 const rawPort = process.env["PORT"];
 const host = process.env["HOST"]?.trim();
@@ -17,11 +21,24 @@ if (Number.isNaN(port) || port <= 0) {
   throw new Error(`Invalid PORT value: "${rawPort}"`);
 }
 
+await prepareDatabase();
+
+if (config.isProduction && !config.serverAccessKey) {
+  logger.warn("SERVER_ACCESS_KEY is not set: new phone connections are disabled until it is configured.");
+}
+
 const onListening = () => {
-  logger.info({ port }, "Server listening");
+  logger.info(
+    { port, version: SERVER_VERSION, database: databaseDescription, publicBaseUrl: config.publicBaseUrl, dataDir: config.dataDir },
+    "Server listening",
+  );
   void resumeInterruptedBuilds().catch((error) => {
     logger.error({ err: error }, "Could not resume queued APK builds");
   });
+  const cleanup = () =>
+    cleanupBuildFiles().catch((error) => logger.warn({ err: error }, "Build file cleanup failed"));
+  void cleanup();
+  setInterval(cleanup, 6 * 60 * 60 * 1000).unref();
 };
 
 const server = host

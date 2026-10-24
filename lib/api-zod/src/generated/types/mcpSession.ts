@@ -8,7 +8,10 @@
 
 export interface McpSession {
   id: string;
+  /** MCP URL with the private token, for clients that cannot sign in with OAuth. */
   endpoint: string;
+  /** OAuth-protected MCP URL to add in Gemini, Claude, or ChatGPT. */
+  mcpUrl: string;
   supportedFrameworks: string[];
   createdAt: Date;
 }
