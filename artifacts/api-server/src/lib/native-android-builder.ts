@@ -12,6 +12,7 @@ import { apkBuildsTable, db, type BuildIcon, type BuildSourceFile } from "@works
 import { androidManifest, FRAMEWORK_ID } from "./android-project";
 import { config } from "./config";
 import { logger } from "./logger";
+import { downloadPublicImage } from "./safe-download";
 
 const execFileAsync = promisify(execFile);
 const isWindows = process.platform === "win32";
@@ -275,22 +276,47 @@ async function removeLauncherIcons(resDir: string) {
   }
 }
 
-async function drawLauncherIcon(resDir: string, icon: BuildIcon, toolchain: Toolchain) {
+async function drawLauncherIcon(
+  jobId: string,
+  projectDir: string,
+  resDir: string,
+  icon: BuildIcon,
+  toolchain: Toolchain,
+) {
+  let modeArgs: string[];
+  if (icon.imageUrl) {
+    await setProgress(jobId, "Downloading the icon image");
+    let image: Awaited<ReturnType<typeof downloadPublicImage>>;
+    try {
+      image = await downloadPublicImage(icon.imageUrl);
+    } catch (error) {
+      throw new Error(
+        `Could not use the icon image ${icon.imageUrl.slice(0, 200)}: ${error instanceof Error ? error.message : String(error)}. ` +
+          "Use a direct link to a PNG or JPEG image, or an icon with text instead.",
+      );
+    }
+    const imagePath = path.join(projectDir, `icon-source.${image.kind === "jpeg" ? "jpg" : image.kind}`);
+    await writeFile(imagePath, image.data);
+    modeArgs = ["image", imagePath, icon.fit ?? "auto", icon.backgroundColor];
+  } else {
+    // Base64 keeps non-Latin text intact on Windows command lines.
+    modeArgs = ["text", Buffer.from(icon.text ?? "", "utf8").toString("base64"), icon.backgroundColor, icon.textColor];
+  }
+
+  await setProgress(jobId, "Drawing the app icon");
   await removeLauncherIcons(resDir);
-  await execute(
-    toolchain.javaPath,
-    [
-      "-Djava.awt.headless=true",
-      "-Dfile.encoding=UTF-8",
-      ICON_GENERATOR,
-      resDir,
-      // Base64 keeps non-Latin text intact on Windows command lines.
-      Buffer.from(icon.text, "utf8").toString("base64"),
-      icon.backgroundColor,
-      icon.textColor,
-    ],
-    { env: toolchain.env, timeout: 120_000 },
-  );
+  try {
+    await execute(
+      toolchain.javaPath,
+      ["-Djava.awt.headless=true", "-Dfile.encoding=UTF-8", ICON_GENERATOR, resDir, ...modeArgs],
+      { env: toolchain.env, timeout: 120_000 },
+    );
+  } catch (error) {
+    const detail = (error instanceof Error ? error.message : String(error))
+      .split(/\r?\n/)
+      .find((line) => /Exception|Error/.test(line));
+    throw new Error(`Drawing the app icon failed: ${detail?.replace(/^.*?Exception:\s*/, "") ?? "unknown error"}`);
+  }
 }
 
 async function writeProject(projectDir: string, job: typeof apkBuildsTable.$inferSelect, toolchain: Toolchain) {
@@ -341,8 +367,7 @@ async function writeProject(projectDir: string, job: typeof apkBuildsTable.$infe
   }
 
   if (job.icon) {
-    await setProgress(job.id, "Drawing the app icon");
-    await drawLauncherIcon(resDir, job.icon, toolchain);
+    await drawLauncherIcon(job.id, projectDir, resDir, job.icon, toolchain);
   }
 
   const hasRoundIcon = (await listResourceFiles(resDir)).some(

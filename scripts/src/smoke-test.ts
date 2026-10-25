@@ -328,6 +328,28 @@ async function main() {
       if (!check(iconBuild.status === "succeeded", "a PNG ic_launcher and XML without xmlns:android still build")) {
         console.log(`       ${iconBuild.status}: ${iconBuild.errorMessage ?? iconBuild.progress}`);
       }
+
+      step("12. Icon from an image on the web");
+      const minimal = { name: "Web Icon App", applicationId: geminiIconApp.applicationId, files: [geminiIconApp.files[0]] };
+      const webIcon = await callTool(mcpUrl, accessToken, "submit_android_project", {
+        ...minimal,
+        icon: { imageUrl: "https://www.google.com/images/branding/googlelogo/2x/googlelogo_color_272x92dp.png", fit: "contain" },
+        waitSeconds: 5,
+      });
+      const webIconBuild = webIcon.result ? await waitForBuild(mcpUrl, accessToken, webIcon.result) : {};
+      if (!check(webIconBuild.status === "succeeded", "a PNG link becomes the launcher icon")) {
+        console.log(`       ${webIconBuild.status}: ${webIconBuild.errorMessage ?? webIconBuild.progress}`);
+      }
+      const privateIcon = await callTool(mcpUrl, accessToken, "submit_android_project", {
+        ...minimal,
+        icon: { imageUrl: "http://169.254.169.254/latest/meta-data/icon.png" },
+        waitSeconds: 5,
+      });
+      const privateBuild = privateIcon.result ? await waitForBuild(mcpUrl, accessToken, privateIcon.result) : {};
+      check(
+        privateBuild.status === "failed" && /public internet/.test(privateBuild.errorMessage ?? ""),
+        "links to private network addresses are refused",
+      );
     }
   } finally {
     if (!keep) {

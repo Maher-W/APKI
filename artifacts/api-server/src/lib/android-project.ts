@@ -95,20 +95,42 @@ function parseIcon(value: unknown): { icon: BuildIcon | null; error?: string } {
   const text = typeof input.text === "string"
     ? input.text.normalize("NFC").replace(/[\u0000-\u001f\u007f]/g, "").replace(/\s+/g, " ").trim()
     : "";
-  if (!text || [...text].length > 12) {
-    return { icon: null, error: "icon.text must be 1 to 12 characters (any language), for example \"Hello\" or \"مرحبا\"." };
+  const imageUrl = typeof input.imageUrl === "string" ? input.imageUrl.trim() : "";
+  if (imageUrl) {
+    let url: URL | null = null;
+    try {
+      url = new URL(imageUrl);
+    } catch {
+      // reported below
+    }
+    if (!url || (url.protocol !== "https:" && url.protocol !== "http:") || imageUrl.length > 2000) {
+      return { icon: null, error: "icon.imageUrl must be a direct http(s) link to a PNG, JPEG, or GIF image." };
+    }
+  } else if (!text || [...text].length > 12) {
+    return {
+      icon: null,
+      error: "icon needs text (1 to 12 characters, any language, for example \"Hello\" or \"مرحبا\") or imageUrl (a link to a PNG or JPEG image).",
+    };
+  }
+  const fit = input.fit === undefined || input.fit === null || input.fit === "" ? "auto" : input.fit;
+  if (fit !== "auto" && fit !== "cover" && fit !== "contain") {
+    return { icon: null, error: "icon.fit must be auto, cover (fill the icon), or contain (show the whole image)." };
   }
   const color = (key: string, fallback: string) => {
     const raw = input[key];
     if (raw === undefined || raw === null || raw === "") return fallback;
     return typeof raw === "string" && /^#[0-9a-fA-F]{6}$/.test(raw.trim()) ? raw.trim().toUpperCase() : null;
   };
-  const backgroundColor = color("backgroundColor", "#3F51B5");
+  const backgroundColor = color("backgroundColor", imageUrl ? "#FFFFFF" : "#3F51B5");
   const textColor = color("textColor", "#FFFFFF");
   if (!backgroundColor || !textColor) {
     return { icon: null, error: "icon colors must look like #RRGGBB, for example #3F51B5." };
   }
-  return { icon: { text, backgroundColor, textColor } };
+  return {
+    icon: imageUrl
+      ? { imageUrl, fit: fit === "auto" ? undefined : fit, backgroundColor, textColor }
+      : { text, backgroundColor, textColor },
+  };
 }
 
 export function cleanAppName(value: unknown) {
@@ -380,7 +402,8 @@ export function buildGuide() {
       "Do not send AndroidManifest.xml, Gradle files, or res/values/generated_app_theme.xml.",
       "The theme is @style/Theme.GeneratedApp (Material3 DayNight NoActionBar, AppCompat compatible). Compose apps should wrap content in their own MaterialTheme.",
       "The app label comes from the name field.",
-      "Launcher icon: to put text on the icon (for example the app's name or initials, any language), pass the icon field, e.g. {\"text\": \"Hello\", \"backgroundColor\": \"#3F51B5\", \"textColor\": \"#FFFFFF\"}. The builder draws an adaptive icon for every screen density. This is the recommended way; do not send icon files when using it.",
+      "Launcher icon (recommended): pass the icon field and the builder makes an adaptive icon for every screen density. Text: {\"text\": \"Hello\", \"backgroundColor\": \"#3F51B5\", \"textColor\": \"#FFFFFF\"} (up to 12 characters, any language). Image from the web: {\"imageUrl\": \"https://example.com/logo.png\", \"fit\": \"contain\"} where the link points directly to a PNG, JPEG, or GIF file; fit is cover (fill, for photos), contain (whole image, for logos), or auto. Do not send icon files when using the icon field.",
+      "You cannot attach images you generated yourself; for a custom picture, use a direct public image link with icon.imageUrl, or ask the user for one.",
       "Custom icon files are also possible: send PNG/WebP files named ic_launcher (and optionally ic_launcher_round) in res/mipmap-*/, or an adaptive icon in res/mipmap-anydpi-v26/ic_launcher.xml with the drawables it references. They replace the default icon completely.",
       "Resource XML files must declare xmlns:android=\"http://schemas.android.com/apk/res/android\" on the root element (the builder adds it if missing).",
       "Permissions: pass names in the permissions field. INTERNET and ACCESS_NETWORK_STATE are always included. Request runtime permissions (camera, location, notifications...) in code before use.",

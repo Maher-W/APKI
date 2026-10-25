@@ -14,9 +14,12 @@ export interface BuildSourceFile {
   encoding?: "utf8" | "base64";
 }
 
-/** Launcher icon drawn by the builder: text on a colored background. */
+/** Launcher icon made by the builder: text on a colored background, or an image from a link. */
 export interface BuildIcon {
-  text: string;
+  text?: string;
+  imageUrl?: string;
+  /** cover: the image fills the icon; contain: the whole image sits on the background color. */
+  fit?: "cover" | "contain";
   backgroundColor: string;
   textColor: string;
 }

@@ -38,6 +38,8 @@ Only someone with the server access key can pair a phone. In production, new pho
 
 Submitted paths are normalized and limited to the app's Kotlin/Java package, Android resource directories, and assets. Traversal, absolute paths, backslashes, colons, and Windows device names are rejected. The tool rejects manifests, Gradle files, wrapper files, and the builder's theme file. Permissions come from an allowlist and are written into a builder-generated manifest, so submitted code cannot declare services or receivers. Commands use fixed arguments without a shell. Every build and download query is scoped to the authenticated session. On Windows, the background tasks run as LocalService with write access only to the data and log folders.
 
+Icon image links (`icon.imageUrl`) are fetched by the server, so they could be used to reach internal services (SSRF). `src/lib/safe-download.ts` allows only http(s) links to public internet addresses. It checks every DNS answer at connection time and IP-literal hosts before connecting, including IPv4-mapped and IPv4-compatible IPv6 forms, on every redirect (at most three). Downloads are limited to 5 MB and 20 seconds, and only PNG, JPEG, and GIF content (detected from the bytes) is accepted.
+
 ### Information Disclosure
 
 Tokens never appear in logs: request logs record only the path, and the token in the URL of the token-URL MCP endpoint is redacted. Responses contain no source contents. Compiler errors returned to the AI have server paths removed. The token-URL MCP endpoint, shown to the phone owner under Advanced, is equivalent to the session token and is documented as secret. On Windows the config folder is readable only by administrators, SYSTEM, and the service account.
