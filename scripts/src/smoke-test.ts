@@ -11,7 +11,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { writeFile } from "node:fs/promises";
-import { brokenApp, sampleApp } from "./sample-app";
+import { brokenApp, geminiIconApp, sampleApp } from "./sample-app";
 
 const args = process.argv.slice(2);
 function option(name: string) {
@@ -299,6 +299,10 @@ async function main() {
         const download = await fetch(`${server}/api/builds/${build.id}/apk`, { headers: phoneHeaders });
         const apk = Buffer.from(await download.arrayBuffer());
         check(download.status === 200 && apk.subarray(0, 2).toString() === "PK" && apk.length > 100_000, `phone download returns an APK (${(apk.length / 1024 / 1024).toFixed(1)} MB)`);
+        check(
+          apk.includes("ic_launcher_foreground.png") && !apk.includes("ic_launcher.webp"),
+          "the APK uses the text icon drawn by the builder",
+        );
         if (apkOutput) {
           await writeFile(apkOutput, apk);
           console.log(`       saved to ${apkOutput}`);
@@ -317,6 +321,13 @@ async function main() {
       check(/MainActivity\.kt/.test(message) && /(type mismatch|Unresolved reference|initializer type mismatch)/i.test(message), "errorMessage names the file and the Kotlin errors");
       check(!/file:\/|[A-Za-z]:[\\/]|\/home\/|\/opt\/|\/var\//.test(message), "errorMessage hides server paths");
       console.log(message.split("\n").slice(0, 6).map((line) => `       | ${line}`).join("\n"));
+
+      step("11. Icon files like Gemini sends them");
+      const iconApp = await callTool(mcpUrl, accessToken, "submit_android_project", { ...geminiIconApp, waitSeconds: 5 });
+      const iconBuild = iconApp.result ? await waitForBuild(mcpUrl, accessToken, iconApp.result) : {};
+      if (!check(iconBuild.status === "succeeded", "a PNG ic_launcher and XML without xmlns:android still build")) {
+        console.log(`       ${iconBuild.status}: ${iconBuild.errorMessage ?? iconBuild.progress}`);
+      }
     }
   } finally {
     if (!keep) {

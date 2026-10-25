@@ -1,4 +1,4 @@
-import type { BuildSourceFile } from "@workspace/db";
+import type { BuildIcon, BuildSourceFile } from "@workspace/db";
 
 export const FRAMEWORK_ID = "android-native-kotlin-java";
 export const APPLICATION_ID_PATTERN = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/;
@@ -50,14 +50,66 @@ const RAW_EXTENSIONS = new Set([
   "webm",
 ]);
 // Resource files the builder supplies; a project may replace the icons but not the theme.
-const PROTECTED_FILES = new Set(["app/src/main/res/values/generated_app_theme.xml"]);
+const PROTECTED_FILES = new Set([
+  "app/src/main/res/values/generated_app_theme.xml",
+  "app/src/main/res/values/generated_icon_colors.xml",
+]);
+const XML_NAMESPACES: Record<string, string> = {
+  android: "http://schemas.android.com/apk/res/android",
+  app: "http://schemas.android.com/apk/res-auto",
+  tools: "http://schemas.android.com/tools",
+  aapt: "http://schemas.android.com/aapt",
+};
 
 export type ValidatedProject = {
   name: string;
   applicationId: string;
   permissions: string[];
+  icon: BuildIcon | null;
   files: BuildSourceFile[];
 };
+
+/**
+ * Adds missing xmlns declarations (android:, app:, tools:, aapt:) to the root
+ * element of a resource XML file, a common mistake in generated resources.
+ */
+export function repairResourceXml(content: string) {
+  const rootStart = content.search(/<[A-Za-z_]/);
+  if (rootStart < 0) return content;
+  const nameEnd = content.slice(rootStart + 1).search(/[\s/>]/);
+  if (nameEnd < 0) return content;
+  const insertAt = rootStart + 1 + nameEnd;
+  const missing = Object.entries(XML_NAMESPACES)
+    .filter(([prefix]) => new RegExp(`[\\s"]${prefix}:[A-Za-z]`).test(content) && !content.includes(`xmlns:${prefix}=`))
+    .map(([prefix, uri]) => ` xmlns:${prefix}="${uri}"`)
+    .join("");
+  return missing ? content.slice(0, insertAt) + missing + content.slice(insertAt) : content;
+}
+
+function parseIcon(value: unknown): { icon: BuildIcon | null; error?: string } {
+  if (value === undefined || value === null) return { icon: null };
+  if (typeof value !== "object" || Array.isArray(value)) {
+    return { icon: null, error: "icon must be an object such as {\"text\": \"Hi\", \"backgroundColor\": \"#3F51B5\"}." };
+  }
+  const input = value as Record<string, unknown>;
+  const text = typeof input.text === "string"
+    ? input.text.normalize("NFC").replace(/[\u0000-\u001f\u007f]/g, "").replace(/\s+/g, " ").trim()
+    : "";
+  if (!text || [...text].length > 12) {
+    return { icon: null, error: "icon.text must be 1 to 12 characters (any language), for example \"Hello\" or \"مرحبا\"." };
+  }
+  const color = (key: string, fallback: string) => {
+    const raw = input[key];
+    if (raw === undefined || raw === null || raw === "") return fallback;
+    return typeof raw === "string" && /^#[0-9a-fA-F]{6}$/.test(raw.trim()) ? raw.trim().toUpperCase() : null;
+  };
+  const backgroundColor = color("backgroundColor", "#3F51B5");
+  const textColor = color("textColor", "#FFFFFF");
+  if (!backgroundColor || !textColor) {
+    return { icon: null, error: "icon colors must look like #RRGGBB, for example #3F51B5." };
+  }
+  return { icon: { text, backgroundColor, textColor } };
+}
 
 export function cleanAppName(value: unknown) {
   if (typeof value !== "string") return "";
@@ -164,6 +216,8 @@ export function validateProject(args: Record<string, unknown>):
 
   const permissionResult = normalizePermissions(args.permissions);
   if (permissionResult.error) return { error: permissionResult.error };
+  const iconResult = parseIcon(args.icon);
+  if (iconResult.error) return { error: iconResult.error };
 
   const rawFiles = args.files;
   if (!Array.isArray(rawFiles) || rawFiles.length < 1 || rawFiles.length > SOURCE_LIMIT_FILES) {
@@ -220,6 +274,7 @@ export function validateProject(args: Record<string, unknown>):
         return { error: `${filePath.slice(0, 120)} contains binary data; use base64 for binary files.` };
       }
       totalBytes += Buffer.byteLength(content, "utf8");
+      if (kind === "resource" && lowerPath.endsWith(".xml")) content = repairResourceXml(content);
     }
     if (totalBytes > SOURCE_LIMIT_BYTES) {
       return { error: "The whole project (sources, resources, and assets) must be 3 MB or smaller." };
@@ -242,7 +297,9 @@ export function validateProject(args: Record<string, unknown>):
     };
   }
 
-  return { project: { name, applicationId, permissions: permissionResult.permissions, files } };
+  return {
+    project: { name, applicationId, permissions: permissionResult.permissions, icon: iconResult.icon, files },
+  };
 }
 
 function escapeXml(value: string) {
@@ -254,7 +311,7 @@ function escapeXml(value: string) {
     .replaceAll("'", "&apos;");
 }
 
-export function androidManifest(name: string, permissions: string[]) {
+export function androidManifest(name: string, permissions: string[], hasRoundIcon = true) {
   const permissionLines = permissions
     .filter((permission) => ALLOWED_PERMISSIONS.has(permission))
     .map((permission) => `    <uses-permission android:name="android.permission.${permission}" />`)
@@ -266,8 +323,7 @@ ${permissionLines}
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
-        android:roundIcon="@mipmap/ic_launcher_round"
-        android:label="${escapeXml(name)}"
+${hasRoundIcon ? '        android:roundIcon="@mipmap/ic_launcher_round"\n' : ""}        android:label="${escapeXml(name)}"
         android:supportsRtl="true"
         android:theme="@style/Theme.GeneratedApp">
         <activity
@@ -323,7 +379,10 @@ export function buildGuide() {
       "Assets go under app/src/main/assets/.",
       "Do not send AndroidManifest.xml, Gradle files, or res/values/generated_app_theme.xml.",
       "The theme is @style/Theme.GeneratedApp (Material3 DayNight NoActionBar, AppCompat compatible). Compose apps should wrap content in their own MaterialTheme.",
-      "The app label comes from the name field. Launcher icons are @mipmap/ic_launcher and @mipmap/ic_launcher_round; send replacements at the same paths only if you also send every drawable they reference.",
+      "The app label comes from the name field.",
+      "Launcher icon: to put text on the icon (for example the app's name or initials, any language), pass the icon field, e.g. {\"text\": \"Hello\", \"backgroundColor\": \"#3F51B5\", \"textColor\": \"#FFFFFF\"}. The builder draws an adaptive icon for every screen density. This is the recommended way; do not send icon files when using it.",
+      "Custom icon files are also possible: send PNG/WebP files named ic_launcher (and optionally ic_launcher_round) in res/mipmap-*/, or an adaptive icon in res/mipmap-anydpi-v26/ic_launcher.xml with the drawables it references. They replace the default icon completely.",
+      "Resource XML files must declare xmlns:android=\"http://schemas.android.com/apk/res/android\" on the root element (the builder adds it if missing).",
       "Permissions: pass names in the permissions field. INTERNET and ACCESS_NETWORK_STATE are always included. Request runtime permissions (camera, location, notifications...) in code before use.",
       "Text files use encoding utf8; binary files (images, fonts, sounds) use encoding base64.",
       "Limits: 80 files, 3 MB total.",

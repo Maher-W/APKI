@@ -30,6 +30,7 @@ const statements = [
       REFERENCES "public"."apk_mcp_sessions"("id") ON DELETE cascade ON UPDATE no action
   )`,
   `ALTER TABLE "apk_builds" ADD COLUMN IF NOT EXISTS "permissions" jsonb DEFAULT '[]'::jsonb NOT NULL`,
+  `ALTER TABLE "apk_builds" ADD COLUMN IF NOT EXISTS "icon" jsonb`,
   `CREATE INDEX IF NOT EXISTS "apk_builds_session_created_idx" ON "apk_builds" USING btree ("session_id","created_at")`,
   `CREATE INDEX IF NOT EXISTS "apk_builds_status_created_idx" ON "apk_builds" USING btree ("status","created_at")`,
   `CREATE TABLE IF NOT EXISTS "apk_oauth_clients" (

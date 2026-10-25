@@ -3,11 +3,12 @@
 # (amd64) server: Google's Android build tools for Linux are published for x86_64.
 FROM node:24-bookworm-slim
 
-# Java 17 for Gradle, curl for health checks, gosu to drop root privileges.
+# Java 17 for Gradle, fonts for drawing launcher icons, curl for health checks,
+# and gosu to drop root privileges.
 # The man1 folder works around the OpenJDK package's post-install step on slim images.
 RUN mkdir -p /usr/share/man/man1 \
   && apt-get update \
-  && apt-get install -y --no-install-recommends openjdk-17-jdk-headless ca-certificates curl gosu \
+  && apt-get install -y --no-install-recommends openjdk-17-jdk-headless fontconfig fonts-dejavu-core ca-certificates curl gosu \
   && rm -rf /var/lib/apt/lists/*
 
 ENV CI=true \

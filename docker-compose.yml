@@ -16,6 +16,8 @@ services:
       BUILDS_PER_DAY: ${BUILDS_PER_DAY:-40}
       APK_RETENTION_DAYS: ${APK_RETENTION_DAYS:-30}
       OAUTH_REDIRECT_HOSTS: ${OAUTH_REDIRECT_HOSTS:-}
+      # true: the AI app asks before every build.
+      ASK_BEFORE_BUILD: ${ASK_BEFORE_BUILD:-false}
     volumes:
       # Database, APKs, Android SDK, Gradle caches, and signing key survive redeploys.
       - apk-builder-data:/data

@@ -76,6 +76,7 @@ export const config = {
   buildTimeoutMs: positiveInteger("BUILD_TIMEOUT_MINUTES", 15) * 60 * 1000,
   apkRetentionDays: positiveInteger("APK_RETENTION_DAYS", 30),
   gradleDaemon: process.env.GRADLE_DAEMON?.trim().toLowerCase() !== "false",
+  askBeforeBuild: process.env.ASK_BEFORE_BUILD?.trim().toLowerCase() === "true",
   oauthRedirectHosts: [
     "google.com",
     "googleusercontent.com",

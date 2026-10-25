@@ -14,6 +14,13 @@ export interface BuildSourceFile {
   encoding?: "utf8" | "base64";
 }
 
+/** Launcher icon drawn by the builder: text on a colored background. */
+export interface BuildIcon {
+  text: string;
+  backgroundColor: string;
+  textColor: string;
+}
+
 export const mcpSessionsTable = pgTable("apk_mcp_sessions", {
   id: uuid("id").defaultRandom().primaryKey(),
   tokenHash: text("token_hash").notNull().unique(),
@@ -41,6 +48,7 @@ export const apkBuildsTable = pgTable(
     fileCount: integer("file_count").notNull(),
     sourceFiles: jsonb("source_files").$type<BuildSourceFile[]>().notNull(),
     permissions: jsonb("permissions").$type<string[]>().notNull().default([]),
+    icon: jsonb("icon").$type<BuildIcon>(),
     apkPath: text("apk_path"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()

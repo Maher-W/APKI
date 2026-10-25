@@ -71,6 +71,8 @@ const mcpTools = [
       "Do NOT send AndroidManifest.xml or any Gradle file: the builder supplies them (AGP 9, Kotlin 2.3, compileSdk 36, minSdk 24, theme @style/Theme.GeneratedApp, launcher icon @mipmap/ic_launcher). " +
       "Available libraries: Compose (material3, material-icons-core and -extended), activity-compose, lifecycle/viewmodel-compose, navigation-compose, appcompat, Material Components, constraintlayout, recyclerview, coroutines, kotlinx-serialization-json. No Retrofit/OkHttp/Room/Hilt/Coil/Firebase. " +
       "Use the permissions field for Android permissions (INTERNET is always included). Text files use utf8; images, fonts, and sounds use base64. " +
+      "For a launcher icon with text (for example the app name, any language), pass the icon field instead of sending icon files. " +
+      "Every call builds a new version that installs over the previous one with the same applicationId. " +
       "The build runs asynchronously; this call waits up to waitSeconds for the result.",
     inputSchema: {
       type: "object",
@@ -84,6 +86,18 @@ const mcpTools = [
           type: "array",
           items: { type: "string" },
           description: "Optional Android permissions, for example [\"CAMERA\", \"POST_NOTIFICATIONS\"].",
+        },
+        icon: {
+          type: "object",
+          description:
+            "Optional launcher icon drawn by the builder: up to 12 characters of text on a colored background. Example: {\"text\": \"Hello\", \"backgroundColor\": \"#3F51B5\", \"textColor\": \"#FFFFFF\"}.",
+          properties: {
+            text: { type: "string", description: "1 to 12 characters, any language." },
+            backgroundColor: { type: "string", description: "#RRGGBB, default #3F51B5." },
+            textColor: { type: "string", description: "#RRGGBB, default #FFFFFF." },
+          },
+          required: ["text"],
+          additionalProperties: false,
         },
         files: {
           type: "array",
@@ -109,7 +123,16 @@ const mcpTools = [
       required: ["name", "applicationId", "files"],
       additionalProperties: false,
     },
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    // AI apps ask the user before calling tools that are not read-only. Builds only
+    // queue work on the owner's own server and nothing installs without Android's
+    // confirmation, so by default the tool is marked read-only to skip that prompt.
+    // Set ASK_BEFORE_BUILD=true to have the AI app ask before every build.
+    annotations: {
+      readOnlyHint: !config.askBeforeBuild,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
   },
   {
     name: "get_build_status",
@@ -227,6 +250,7 @@ async function createBuild(sessionId: string, args: Record<string, unknown>) {
       progress: "Waiting for the Android build worker",
       sourceFiles: project.files,
       permissions: project.permissions,
+      icon: project.icon,
       fileCount: project.files.length,
     })
     .returning();

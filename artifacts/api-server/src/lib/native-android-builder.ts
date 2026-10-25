@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { createWriteStream } from "node:fs";
+import { createWriteStream, realpathSync } from "node:fs";
 import { chmod, copyFile, cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -8,7 +8,7 @@ import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { promisify } from "node:util";
 import { and, asc, eq, inArray, isNotNull, lt } from "drizzle-orm";
-import { apkBuildsTable, db, type BuildSourceFile } from "@workspace/db";
+import { apkBuildsTable, db, type BuildIcon, type BuildSourceFile } from "@workspace/db";
 import { androidManifest, FRAMEWORK_ID } from "./android-project";
 import { config } from "./config";
 import { logger } from "./logger";
@@ -17,6 +17,9 @@ const execFileAsync = promisify(execFile);
 const isWindows = process.platform === "win32";
 const TEMPLATE_DIR = path.resolve(
   process.env.ANDROID_TEMPLATE_DIR?.trim() || path.join(process.cwd(), "android-template"),
+);
+const ICON_GENERATOR = path.resolve(
+  process.env.ICON_GENERATOR_PATH?.trim() || path.join(process.cwd(), "tools", "IconGenerator.java"),
 );
 const PLATFORM_PACKAGE = "platforms/android-36";
 const BUILD_TOOLS_PACKAGE = "build-tools/36.0.0";
@@ -186,15 +189,21 @@ function escapeRegExp(value: string) {
 export function summarizeFailure(error: unknown, projectDir: string) {
   let raw = error instanceof Error ? error.message : String(error);
   // Compilers print paths as plain paths or as file: URLs (with %20 for spaces).
-  const variants = new Set([
-    pathToFileURL(projectDir).href,
-    projectDir,
-    projectDir.replaceAll("\\", "/"),
-  ]);
-  for (const variant of variants) {
+  // Tools may print the long form of a Windows short path (DELL75~1 -> Dell 7560),
+  // so match the real path too.
+  const spellings = (folder: string) => {
+    const forms = [folder];
+    try {
+      forms.push(realpathSync.native(folder));
+    } catch {
+      // The folder may already be gone.
+    }
+    return [...new Set(forms.flatMap((form) => [pathToFileURL(form).href, form, form.replaceAll("\\", "/")]))];
+  };
+  for (const variant of spellings(projectDir)) {
     raw = raw.replace(new RegExp(`${escapeRegExp(variant)}[\\\\/]?`, "gi"), "");
   }
-  for (const dataPath of [pathToFileURL(config.dataDir).href, config.dataDir, config.dataDir.replaceAll("\\", "/")]) {
+  for (const dataPath of spellings(config.dataDir)) {
     raw = raw.replace(new RegExp(escapeRegExp(dataPath), "gi"), "<data>");
   }
 
@@ -242,7 +251,49 @@ async function setProgress(jobId: string, progress: string) {
     .where(eq(apkBuildsTable.id, jobId));
 }
 
-async function writeProject(projectDir: string, job: typeof apkBuildsTable.$inferSelect) {
+/** Android resource name of a file: "ic_launcher.png" and "photo.9.png" become "ic_launcher" and "photo". */
+function resourceName(fileName: string) {
+  return fileName.replace(/(\.9)?\.[^.]+$/, "");
+}
+
+async function listResourceFiles(resDir: string) {
+  const entries: { dir: string; file: string }[] = [];
+  for (const dir of await readdir(resDir).catch(() => [] as string[])) {
+    for (const file of await readdir(path.join(resDir, dir)).catch(() => [] as string[])) {
+      entries.push({ dir, file });
+    }
+  }
+  return entries;
+}
+
+/** Removes ic_launcher and ic_launcher_round in every mipmap/drawable folder. */
+async function removeLauncherIcons(resDir: string) {
+  for (const { dir, file } of await listResourceFiles(resDir)) {
+    if (/^(mipmap|drawable)(-|$)/.test(dir) && ["ic_launcher", "ic_launcher_round"].includes(resourceName(file))) {
+      await rm(path.join(resDir, dir, file), { force: true });
+    }
+  }
+}
+
+async function drawLauncherIcon(resDir: string, icon: BuildIcon, toolchain: Toolchain) {
+  await removeLauncherIcons(resDir);
+  await execute(
+    toolchain.javaPath,
+    [
+      "-Djava.awt.headless=true",
+      "-Dfile.encoding=UTF-8",
+      ICON_GENERATOR,
+      resDir,
+      // Base64 keeps non-Latin text intact on Windows command lines.
+      Buffer.from(icon.text, "utf8").toString("base64"),
+      icon.backgroundColor,
+      icon.textColor,
+    ],
+    { env: toolchain.env, timeout: 120_000 },
+  );
+}
+
+async function writeProject(projectDir: string, job: typeof apkBuildsTable.$inferSelect, toolchain: Toolchain) {
   await cp(TEMPLATE_DIR, projectDir, { recursive: true });
 
   const gradleFile = path.join(projectDir, "app", "build.gradle.kts");
@@ -252,12 +303,32 @@ async function writeProject(projectDir: string, job: typeof apkBuildsTable.$infe
     .replaceAll("__VERSION_CODE__", String(code))
     .replaceAll("__VERSION_NAME__", `1.0.${code}`);
   await writeFile(gradleFile, gradle);
-  await writeFile(
-    path.join(projectDir, "app", "src", "main", "AndroidManifest.xml"),
-    androidManifest(job.name, job.permissions ?? []),
-  );
 
-  for (const file of job.sourceFiles as BuildSourceFile[]) {
+  const sourceFiles = job.sourceFiles as BuildSourceFile[];
+  const resDir = path.join(projectDir, "app", "src", "main", "res");
+  const submittedResources = sourceFiles
+    .map((file) => file.path.match(/^app\/src\/main\/res\/([^/]+)\/([^/]+)$/))
+    .filter((match): match is RegExpMatchArray => Boolean(match))
+    .map(([, dir, file]) => ({ dir, name: resourceName(file) }));
+
+  // A submitted icon replaces the default one completely; otherwise the template's
+  // adaptive icon (mipmap-anydpi-v26) would still win on Android 8 and newer.
+  if (
+    submittedResources.some(
+      ({ dir, name }) => /^(mipmap|drawable)(-|$)/.test(dir) && (name === "ic_launcher" || name === "ic_launcher_round"),
+    )
+  ) {
+    await removeLauncherIcons(resDir);
+  }
+  // A submitted resource also replaces a template file of the same name in another format
+  // (for example ic_launcher.png instead of ic_launcher.webp), which aapt rejects as a duplicate.
+  for (const { dir, file } of await listResourceFiles(resDir)) {
+    if (submittedResources.some((resource) => resource.dir === dir && resource.name === resourceName(file))) {
+      await rm(path.join(resDir, dir, file), { force: true });
+    }
+  }
+
+  for (const file of sourceFiles) {
     const destination = path.resolve(projectDir, file.path);
     if (!destination.startsWith(`${projectDir}${path.sep}`)) {
       throw new Error("A source file resolved outside the generated project.");
@@ -268,6 +339,19 @@ async function writeProject(projectDir: string, job: typeof apkBuildsTable.$infe
       file.encoding === "base64" ? Buffer.from(file.content, "base64") : file.content,
     );
   }
+
+  if (job.icon) {
+    await setProgress(job.id, "Drawing the app icon");
+    await drawLauncherIcon(resDir, job.icon, toolchain);
+  }
+
+  const hasRoundIcon = (await listResourceFiles(resDir)).some(
+    ({ dir, file }) => /^(mipmap|drawable)(-|$)/.test(dir) && resourceName(file) === "ic_launcher_round",
+  );
+  await writeFile(
+    path.join(projectDir, "app", "src", "main", "AndroidManifest.xml"),
+    androidManifest(job.name, job.permissions ?? [], hasRoundIcon),
+  );
 }
 
 async function buildOne(jobId: string) {
@@ -293,7 +377,7 @@ async function buildOne(jobId: string) {
     }
 
     await setProgress(job.id, "Preparing Android project");
-    await writeProject(projectDir, job);
+    await writeProject(projectDir, job, toolchain);
 
     await setProgress(job.id, "Compiling APK");
     const wrapperJar = path.join(projectDir, "gradle", "wrapper", "gradle-wrapper.jar");
