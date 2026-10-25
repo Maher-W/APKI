@@ -24,6 +24,10 @@ address, access key, and MCP URL to use in the phone app and Gemini, exactly as 
 The address changes each time you start the script, and the server runs only while the window stays open.
 Press **Ctrl+C** to stop.
 
+No Gemini yet? After connecting the phone, copy the **Token URL** from Connect → Advanced in the phone app.
+Then run this from the project folder to send a sample app to the phone's Builds list:
+`corepack pnpm --filter @workspace/scripts run send-sample -- "<token URL>"`
+
 `-LocalOnly` skips the public address. The phone and Gemini can't reach the server then, but the printed
 smoke-test command can: it signs in like Gemini and builds a real APK.
 
