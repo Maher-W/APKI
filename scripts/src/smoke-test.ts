@@ -169,7 +169,8 @@ async function main() {
     step("5. Approval page with a pairing code");
     const verifier = randomBytes(32).toString("base64url");
     const codeChallenge = createHash("sha256").update(verifier).digest("base64url");
-    const state = randomBytes(8).toString("hex");
+    // Gemini sends a long encrypted value; it must come back byte for byte.
+    const state = `${randomBytes(1800).toString("base64")}-_.~`;
     const authorize = new URL(local(authServer.authorization_endpoint));
     for (const [key, value] of Object.entries({
       response_type: "code",
@@ -186,6 +187,13 @@ async function main() {
     const page = await fetch(authorize);
     const pageHtml = await page.text();
     check(page.status === 200 && pageHtml.includes('name="pairing_code"'), "approval page asks for the pairing code");
+    const pageState = (pageHtml.match(/name="state" value="([^"]*)"/)?.[1] ?? "")
+      .replaceAll("&quot;", '"')
+      .replaceAll("&#39;", "'")
+      .replaceAll("&lt;", "<")
+      .replaceAll("&gt;", ">")
+      .replaceAll("&amp;", "&");
+    check(pageState === state, `approval page keeps the full state (${state.length} characters)`);
     const pairing = await fetch(`${server}/api/mcp/pairing-code`, { method: "POST", headers: phoneHeaders }).then(json);
     check(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(pairing.code ?? ""), `phone got pairing code ${pairing.code}`);
 

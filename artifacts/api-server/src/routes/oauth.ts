@@ -314,7 +314,13 @@ async function parseAuthorizeRequest(
     return null;
   }
 
-  const state = stringParam(source, "state").slice(0, 1000);
+  // Send state back exactly as received. AI apps such as Gemini put an encrypted,
+  // signed value here, so changing a single character breaks their sign-in.
+  const state = stringParam(source, "state");
+  if (state.length > 16_384) {
+    renderInvalidRequest(response, "The connection request is too large.");
+    return null;
+  }
   const responseType = stringParam(source, "response_type") || "code";
   if (responseType !== "code") {
     redirectWithParams(response, request, redirectUri, { error: "unsupported_response_type", state });
@@ -365,7 +371,9 @@ export function normalizePairingCode(value: unknown) {
 
 router.get("/oauth/authorize", async (request, response) => {
   const parsed = await parseAuthorizeRequest(request, response, request.query as Record<string, unknown>);
-  if (parsed) renderConsent(response, parsed);
+  if (!parsed) return;
+  logger.info({ clientName: parsed.clientName, stateLength: parsed.state.length }, "Pairing page opened");
+  renderConsent(response, parsed);
 });
 
 router.post("/oauth/authorize", async (request, response) => {
