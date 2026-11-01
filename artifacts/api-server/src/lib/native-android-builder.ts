@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { createWriteStream, realpathSync } from "node:fs";
 import { chmod, copyFile, cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Readable } from "node:stream";
@@ -252,6 +253,25 @@ async function setProgress(jobId: string, progress: string) {
     .where(eq(apkBuildsTable.id, jobId));
 }
 
+/**
+ * Gradle memory sized to this machine or container (Docker and Coolify limits
+ * included), so a 4 GB server can build without running out of memory.
+ * GRADLE_MAX_HEAP_MB overrides the heap size.
+ */
+function gradleMemory() {
+  const limit = process.constrainedMemory?.() ?? 0;
+  const totalMb = Math.min(os.totalmem(), limit > 0 ? limit : Infinity) / 1024 / 1024;
+  const small = totalMb <= 5 * 1024;
+  const configured = Number(process.env.GRADLE_MAX_HEAP_MB);
+  const heapMb = configured > 0 ? Math.round(configured) : small ? 1536 : totalMb <= 7 * 1024 ? 2048 : 2560;
+  return {
+    heapMb,
+    metaspaceMb: heapMb <= 1536 ? 512 : 768,
+    // On small servers, let an idle Gradle process exit sooner to give the memory back.
+    idleMs: small ? 10 * 60_000 : 30 * 60_000,
+  };
+}
+
 /** Android resource name of a file: "ic_launcher.png" and "photo.9.png" become "ic_launcher" and "photo". */
 function resourceName(fileName: string) {
   return fileName.replace(/(\.9)?\.[^.]+$/, "");
@@ -321,6 +341,18 @@ async function drawLauncherIcon(
 
 async function writeProject(projectDir: string, job: typeof apkBuildsTable.$inferSelect, toolchain: Toolchain) {
   await cp(TEMPLATE_DIR, projectDir, { recursive: true });
+
+  const memory = gradleMemory();
+  const propertiesFile = path.join(projectDir, "gradle.properties");
+  await writeFile(
+    propertiesFile,
+    (await readFile(propertiesFile, "utf8"))
+      .replace(
+        /^org\.gradle\.jvmargs=.*$/m,
+        `org.gradle.jvmargs=-Xmx${memory.heapMb}m -XX:MaxMetaspaceSize=${memory.metaspaceMb}m -Dfile.encoding=UTF-8`,
+      )
+      .replace(/^org\.gradle\.daemon\.idletimeout=.*$/m, `org.gradle.daemon.idletimeout=${memory.idleMs}`),
+  );
 
   const gradleFile = path.join(projectDir, "app", "build.gradle.kts");
   const code = versionCode();
