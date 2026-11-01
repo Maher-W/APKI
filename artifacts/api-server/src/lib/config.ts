@@ -7,8 +7,19 @@ export const SERVER_VERSION = "1.1.0";
 
 const isProduction = process.env.NODE_ENV === "production";
 
+/** Tidies a URL setting: invisible characters, surrounding quotes, unfilled ${...} placeholders. */
+function urlSetting(name: string) {
+  const value = (process.env[name] ?? "")
+    .replace(/[​-‍﻿ ]/g, "")
+    .trim()
+    .replace(/^(['"])(.*)\1$/, "$2")
+    .trim();
+  return /^\$\{.*\}$/.test(value) ? "" : value;
+}
+
 function parsePublicBaseUrl() {
-  const configuredUrl = process.env.PUBLIC_BASE_URL?.trim();
+  // Coolify sets SERVICE_URL_API from the app's domain, so it works as a fallback.
+  const configuredUrl = urlSetting("PUBLIC_BASE_URL") || urlSetting("SERVICE_URL_API");
   if (!configuredUrl) {
     if (isProduction) {
       throw new Error(
@@ -18,11 +29,13 @@ function parsePublicBaseUrl() {
     return null;
   }
 
+  const shown = JSON.stringify(configuredUrl.slice(0, 120));
   let url: URL;
   try {
-    url = new URL(configuredUrl);
+    // Accept "gemini.example.com" and a trailing slash as well.
+    url = new URL((configuredUrl.includes("://") ? configuredUrl : `https://${configuredUrl}`).replace(/\/+$/, ""));
   } catch {
-    throw new Error("PUBLIC_BASE_URL must be a complete HTTPS origin, such as https://builder.example.com.");
+    throw new Error(`PUBLIC_BASE_URL must be a complete HTTPS address such as https://builder.example.com (received ${shown}).`);
   }
   if (
     url.protocol !== "https:" ||
@@ -32,7 +45,7 @@ function parsePublicBaseUrl() {
     url.search ||
     url.hash
   ) {
-    throw new Error("PUBLIC_BASE_URL must be an HTTPS origin without a path.");
+    throw new Error(`PUBLIC_BASE_URL must be an HTTPS address without a path (received ${shown}).`);
   }
   return url.origin;
 }

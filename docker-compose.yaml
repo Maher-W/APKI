@@ -10,6 +10,8 @@ services:
     environment:
       # Your public HTTPS address, for example https://gemini.example.com (no path).
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL}
+      # Set by Coolify from the Domains field; used when PUBLIC_BASE_URL is empty.
+      SERVICE_URL_API: ${SERVICE_URL_API:-}
       # A long random secret; the phone app asks for it once when connecting.
       SERVER_ACCESS_KEY: ${SERVER_ACCESS_KEY}
       # Optional limits and settings (defaults shown).
