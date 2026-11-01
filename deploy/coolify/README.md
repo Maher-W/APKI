@@ -30,7 +30,7 @@ the `apk_gemini` repository only.
 
 1. **Projects** → choose or create a project → **+ New** → **Private Repository (with GitHub App)**.
 2. Pick `Maher-W/apk_gemini`, branch `main`.
-3. **Build Pack: Docker Compose**, compose file `/docker-compose.yml`, then **Continue**.
+3. **Build Pack: Docker Compose**, compose file `/docker-compose.yaml`, then **Continue**.
 4. In the **Domains** field of the `api` service, enter:
 
    ```
