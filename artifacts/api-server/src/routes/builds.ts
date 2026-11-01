@@ -67,7 +67,9 @@ router.get("/builds/:buildId/apk", async (request, response) => {
   response
     .type("application/vnd.android.package-archive")
     .set("Cache-Control", "no-store")
-    .download(output.filePath, filename);
+    // The data folder may sit under a dot folder such as ~/.local, which the file
+    // sender refuses by default. The file name was checked by readBuildOutput.
+    .download(output.filePath, filename, { dotfiles: "allow" });
 });
 
 export default router;
