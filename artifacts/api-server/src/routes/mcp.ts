@@ -59,6 +59,14 @@ phoneMcpRouter.post("/mcp/sessions", async (request, response) => {
   const body = (request.body ?? {}) as Record<string, unknown>;
   const providedKey = request.get("x-server-key") ?? body.serverKey;
   if (!serverKeyMatches(providedKey)) {
+    // Lengths only, never the key: an extra or missing character shows up here.
+    logger.warn(
+      {
+        enteredLength: typeof providedKey === "string" ? providedKey.trim().length : 0,
+        expectedLength: config.serverAccessKey?.length ?? 0,
+      },
+      "Phone connection refused: the access key does not match SERVER_ACCESS_KEY (did you redeploy after changing it?)",
+    );
     response.status(403).json({ error: "The server access key is missing or wrong." });
     return;
   }
