@@ -83,3 +83,4 @@ data and the phone connection are kept.
 - **Gemini can't connect while the orange cloud is on**: turn off **Security → Bots → Bot Fight Mode** in Cloudflare, or switch the record to DNS only.
 - **Builds fail with an `aapt2` error**: the server is ARM; it needs an x86_64 server.
 - **Settings**: you can change `BUILDS_PER_DAY` (40) and `APK_RETENTION_DAYS` (30) under Environment Variables, then redeploy.
+- **Memory**: builds run one at a time. A build uses up to about 3.5 GB on a large server, and the build tool frees it 30 minutes after the last build (10 minutes on servers with 5 GB or less). To leave more for other apps on the server, set `GRADLE_MAX_HEAP_MB` to `1536` (a build then stays under about 2.5 GB) and redeploy.

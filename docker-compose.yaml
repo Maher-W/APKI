@@ -20,6 +20,9 @@ services:
       OAUTH_REDIRECT_HOSTS: ${OAUTH_REDIRECT_HOSTS:-}
       # true: the AI app asks before every build.
       ASK_BEFORE_BUILD: ${ASK_BEFORE_BUILD:-false}
+      # Memory for each app build in MB. Empty means automatic (1536 up to 5 GB of RAM,
+      # 2048 up to 7 GB, 2560 above). 1536 keeps a build under about 2.5 GB.
+      GRADLE_MAX_HEAP_MB: ${GRADLE_MAX_HEAP_MB:-}
     volumes:
       # Database, APKs, Android SDK, Gradle caches, and signing key survive redeploys.
       - apk-builder-data:/data
