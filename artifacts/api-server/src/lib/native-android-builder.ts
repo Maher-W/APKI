@@ -272,6 +272,31 @@ function gradleMemory() {
   };
 }
 
+const DOCKER_AAPT2 = "/opt/aapt2/aapt2";
+
+/**
+ * Google publishes aapt2 (the resource compiler) for Linux only as x86_64. On other
+ * Linux processors, such as ARM64 servers, the Docker image provides /opt/aapt2/aapt2,
+ * which runs Google's aapt2 through QEMU. AAPT2_PATH points at a different aapt2.
+ * Returns null when the Android Gradle plugin's own aapt2 works.
+ */
+async function aapt2Override() {
+  const configured = process.env.AAPT2_PATH?.trim();
+  if (configured) {
+    // The Android Gradle plugin accepts only a path to a file named aapt2.
+    if (path.basename(configured) !== (isWindows ? "aapt2.exe" : "aapt2")) {
+      throw new Error("AAPT2_PATH must point to a file named aapt2.");
+    }
+    return configured;
+  }
+  if (process.platform !== "linux" || process.arch === "x64") return null;
+  if (await pathExists(DOCKER_AAPT2)) return DOCKER_AAPT2;
+  throw new Error(
+    `This server has an ${process.arch} processor, and Google's aapt2 build tool runs only on x86_64 Linux. ` +
+      "Redeploy with the latest Dockerfile, which adds an emulated aapt2 for ARM servers, or set AAPT2_PATH.",
+  );
+}
+
 /** Android resource name of a file: "ic_launcher.png" and "photo.9.png" become "ic_launcher" and "photo". */
 function resourceName(fileName: string) {
   return fileName.replace(/(\.9)?\.[^.]+$/, "");
@@ -343,6 +368,7 @@ async function writeProject(projectDir: string, job: typeof apkBuildsTable.$infe
   await cp(TEMPLATE_DIR, projectDir, { recursive: true });
 
   const memory = gradleMemory();
+  const aapt2 = await aapt2Override();
   const propertiesFile = path.join(projectDir, "gradle.properties");
   await writeFile(
     propertiesFile,
@@ -351,7 +377,9 @@ async function writeProject(projectDir: string, job: typeof apkBuildsTable.$infe
         /^org\.gradle\.jvmargs=.*$/m,
         `org.gradle.jvmargs=-Xmx${memory.heapMb}m -XX:MaxMetaspaceSize=${memory.metaspaceMb}m -Dfile.encoding=UTF-8`,
       )
-      .replace(/^org\.gradle\.daemon\.idletimeout=.*$/m, `org.gradle.daemon.idletimeout=${memory.idleMs}`),
+      .replace(/^org\.gradle\.daemon\.idletimeout=.*$/m, `org.gradle.daemon.idletimeout=${memory.idleMs}`)
+      .replace(/\s*$/, "\n") +
+      (aapt2 ? `android.aapt2FromMavenOverride=${aapt2.replaceAll("\\", "/")}\n` : ""),
   );
 
   const gradleFile = path.join(projectDir, "app", "build.gradle.kts");
