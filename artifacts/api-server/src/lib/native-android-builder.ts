@@ -272,12 +272,13 @@ function gradleMemory() {
   };
 }
 
-const DOCKER_AAPT2 = "/opt/aapt2/aapt2";
+const EMULATED_AAPT2 = "/opt/aapt2/aapt2";
 
 /**
  * Google publishes aapt2 (the resource compiler) for Linux only as x86_64. On other
  * Linux processors, such as ARM64 servers, the Docker image provides /opt/aapt2/aapt2,
- * which runs Google's aapt2 through QEMU. AAPT2_PATH points at a different aapt2.
+ * which runs Google's aapt2 through QEMU (deploy/self-host/README.md installs the
+ * same wrapper without Docker). AAPT2_PATH points at a different aapt2.
  * Returns null when the Android Gradle plugin's own aapt2 works.
  */
 async function aapt2Override() {
@@ -290,7 +291,7 @@ async function aapt2Override() {
     return configured;
   }
   if (process.platform !== "linux" || process.arch === "x64") return null;
-  if (await pathExists(DOCKER_AAPT2)) return DOCKER_AAPT2;
+  if (await pathExists(EMULATED_AAPT2)) return EMULATED_AAPT2;
   throw new Error(
     `This server has an ${process.arch} processor, and Google's aapt2 build tool runs only on x86_64 Linux. ` +
       "Redeploy with the latest Dockerfile, which adds an emulated aapt2 for ARM servers, or set AAPT2_PATH.",

@@ -6,7 +6,7 @@ or type server commands.
 
 ## What you need
 
-- The Coolify server: Ubuntu on **x86_64 (amd64)**, with at least 4 GB of RAM free for builds (8 GB total recommended) and 15 GB of free disk. Google's Android build tools for Linux are x86_64 only.
+- The Coolify server: Ubuntu on **x86_64 (Intel/AMD) or ARM64**, with at least 4 GB of RAM free for builds (8 GB total recommended) and 15 GB of free disk. Google publishes `aapt2`, the Android tool that compiles app resources, only for x86_64 Linux. On ARM64 the image runs Google's `aapt2` through QEMU emulation, which adds a few seconds to each build.
 - Your domain's DNS in Cloudflare (`ebda3is.com` already is).
 - Access to the GitHub repository `Maher-W/apk_gemini`.
 
@@ -81,6 +81,6 @@ data and the phone connection are kept.
 - **The domain shows 404 or "no available server"**: check that the domain includes `:8080` (step 3.4) and that the deployment is healthy.
 - **No HTTPS certificate yet**: make sure the DNS record exists and is **DNS only**, then wait a few minutes.
 - **Gemini can't connect while the orange cloud is on**: turn off **Security → Bots → Bot Fight Mode** in Cloudflare, or switch the record to DNS only.
-- **Builds fail with an `aapt2` error**: the server is ARM; it needs an x86_64 server.
+- **Builds fail with `aapt2 ... Syntax error: ")" unexpected`**: the server is ARM64 and runs an older version of this project. Push the latest code and click **Redeploy**.
 - **Settings**: you can change `BUILDS_PER_DAY` (40) and `APK_RETENTION_DAYS` (30) under Environment Variables, then redeploy.
 - **Memory**: builds run one at a time. A build uses up to about 3.5 GB on a large server, and the build tool frees it 30 minutes after the last build (10 minutes on servers with 5 GB or less). To leave more for other apps on the server, set `GRADLE_MAX_HEAP_MB` to `1536` (a build then stays under about 2.5 GB) and redeploy.

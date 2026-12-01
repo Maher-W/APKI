@@ -9,7 +9,7 @@ It has a one-command installer.
 
 ## What you need
 
-- Ubuntu or Debian on x86_64 or arm64, with at least 2 vCPU, 4 GB RAM, and 20 GB of free disk (4 vCPU and 8 GB RAM recommended).
+- Ubuntu or Debian on x86_64 or arm64, with at least 2 vCPU, 4 GB RAM, and 20 GB of free disk (4 vCPU and 8 GB RAM recommended). On arm64, also install the emulated `aapt2` (below).
 - A domain name. Either point it at the VPS with HTTPS through Nginx (option A), or keep its DNS on Cloudflare and use a Cloudflare Tunnel (option B, no open ports or certificates).
 - Node.js 22 or newer (24 recommended), Java 17 (`openjdk-17-jdk-headless`), and outbound internet access. The Android SDK is downloaded on the first build.
 - No database server: the server uses an embedded PostgreSQL (PGlite) stored in `DATA_DIR`. Set `DATABASE_URL` only if you want an external PostgreSQL.
@@ -43,6 +43,23 @@ sudo pnpm --filter @workspace/api-server run build
 ```
 
 `package.json` pins the pnpm version, and corepack downloads it.
+
+**ARM64 servers only.** Google publishes `aapt2` (the tool that compiles app resources)
+only for x86_64 Linux, so install Google's copy with QEMU emulation. The server finds
+`/opt/aapt2/aapt2` by itself. These are the same steps the Dockerfile runs:
+
+```bash
+sudo dpkg --add-architecture amd64 && sudo apt-get update
+sudo apt-get install -y --no-install-recommends qemu-user libc6:amd64 libgcc-s1:amd64 unzip
+V=9.0.1-14304508
+curl -fsSL -o /tmp/aapt2.jar "https://dl.google.com/dl/android/maven2/com/android/tools/build/aapt2/$V/aapt2-$V-linux.jar"
+echo "ab04484e27480404a32df818c1da12bebaceadab4895f50880153dfaad84e748  /tmp/aapt2.jar" | sha256sum -c -
+sudo mkdir -p /opt/aapt2
+unzip -p /tmp/aapt2.jar aapt2 | sudo tee /opt/aapt2/aapt2-x86_64 > /dev/null
+printf '#!/bin/sh\nexec qemu-x86_64 /opt/aapt2/aapt2-x86_64 "$@"\n' | sudo tee /opt/aapt2/aapt2 > /dev/null
+sudo chmod 755 /opt/aapt2/aapt2 /opt/aapt2/aapt2-x86_64
+/opt/aapt2/aapt2 version
+```
 
 ## 3. Configure and start the service
 
