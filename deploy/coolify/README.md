@@ -4,15 +4,17 @@
 automatically. It builds this project straight from GitHub, so you don't upload files
 or type server commands.
 
+Throughout this guide, replace `gemini.example.com` with your own domain.
+
 ## What you need
 
 - The Coolify server: Ubuntu on **x86_64 (Intel/AMD) or ARM64**, with at least 4 GB of RAM free for builds (8 GB total recommended) and 15 GB of free disk. Google publishes `aapt2`, the Android tool that compiles app resources, only for x86_64 Linux. On ARM64 the image runs Google's `aapt2` through QEMU emulation, which adds a few seconds to each build.
-- Your domain's DNS in Cloudflare (`ebda3is.com` already is).
-- Access to the GitHub repository `Maher-W/apk_gemini`.
+- A domain or subdomain of your own, such as `gemini.example.com`. These steps use Cloudflare for DNS; any DNS provider works with the same A record.
+- This repository on GitHub: the public repository, or your own fork of it.
 
-## 1. Point the domain at the server (Cloudflare)
+## 1. Point the domain at the server
 
-In Cloudflare, open **ebda3is.com → DNS → Records → Add record**:
+In Cloudflare (or your DNS provider), open **your domain → DNS → Records → Add record**:
 
 | Type | Name | IPv4 address | Proxy status |
 |---|---|---|---|
@@ -21,28 +23,30 @@ In Cloudflare, open **ebda3is.com → DNS → Records → Add record**:
 "DNS only" lets Coolify get the HTTPS certificate itself. If you prefer the orange cloud, set
 **SSL/TLS → Overview** to **Full (strict)** after the first deploy works.
 
-## 2. Let Coolify read the private repository
+## 2. Let Coolify read the repository
 
-In Coolify, open **Sources → + Add → GitHub App**. Follow the wizard and install the app on
-the `apk_gemini` repository only.
+- **Public repository** (this one, or a public fork): nothing to set up here.
+- **Private fork**: in Coolify, open **Sources → + Add → GitHub App**. Follow the wizard and
+  install the app on your fork only.
 
 ## 3. Create the app
 
-1. **Projects** → choose or create a project → **+ New** → **Private Repository (with GitHub App)**.
-2. Pick `Maher-W/apk_gemini`, branch `main`.
+1. **Projects** → choose or create a project → **+ New** → **Public Repository** (paste the
+   repository's GitHub URL), or **Private Repository (with GitHub App)** and pick your fork.
+2. Branch `main`.
 3. **Build Pack: Docker Compose**, compose file `/docker-compose.yaml`, then **Continue**.
 4. In the **Domains** field of the `api` service, enter:
 
    ```
-   https://gemini.ebda3is.com:8080
+   https://gemini.example.com:8080
    ```
 
-   The `:8080` tells Coolify which port the app listens on inside the container. People still use `https://gemini.ebda3is.com`.
+   The `:8080` tells Coolify which port the app listens on inside the container. People still use `https://gemini.example.com`.
 5. Under **Environment Variables**, set:
 
    | Name | Value |
    |---|---|
-   | `PUBLIC_BASE_URL` | `https://gemini.ebda3is.com` |
+   | `PUBLIC_BASE_URL` | `https://gemini.example.com` |
    | `SERVER_ACCESS_KEY` | a long random secret (see below) |
 
    To create a secret on Windows, run this in PowerShell:
@@ -53,17 +57,17 @@ the `apk_gemini` repository only.
 
 ## 4. Check it works
 
-- Open `https://gemini.ebda3is.com/api/healthz` in a browser. It should show `{"status":"ok"}`.
+- Open `https://gemini.example.com/api/healthz` in a browser. It should show `{"status":"ok"}`.
 - From the project folder on your laptop, run the full test. It signs in like Gemini and builds a real APK. The first build downloads the Android SDK (5–10 minutes), and later builds take under a minute:
 
   ```powershell
-  corepack pnpm --filter @workspace/scripts run smoke -- --server https://gemini.ebda3is.com --key <SERVER_ACCESS_KEY>
+  corepack pnpm --filter @workspace/scripts run smoke -- --server https://gemini.example.com --key <SERVER_ACCESS_KEY>
   ```
 
 ## 5. Connect the phone and Gemini
 
-1. Phone app → **Connect**: enter `https://gemini.ebda3is.com` and the access key, then tap **Save and check server** and **Connect this phone**.
-2. On gemini.google.com: **Settings → Connected apps → Add a custom app**. Paste `https://gemini.ebda3is.com/mcp`, then enter the pairing code from the phone app when asked.
+1. Phone app → **Connect**: enter `https://gemini.example.com` and the access key, then tap **Save and check server** and **Connect this phone**.
+2. On gemini.google.com: **Settings → Connected apps → Add a custom app**. Paste `https://gemini.example.com/mcp`, then enter the pairing code from the phone app when asked.
 3. Ask Gemini for an Android app. Install it from **Builds** in the phone app.
 
 After this, nothing needs to change: the container restarts by itself, and the database, APKs,

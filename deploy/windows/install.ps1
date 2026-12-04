@@ -15,7 +15,8 @@
   again to update; the access key, database, and APKs are kept.
 
 .PARAMETER Domain
-  Public host name for the server, on a domain whose DNS is managed by Cloudflare.
+  Required. Your own public host name for the server, such as gemini.yourdomain.com,
+  on a domain whose DNS is managed by Cloudflare.
 .PARAMETER TunnelToken
   Optional token of a tunnel created in the Cloudflare dashboard. Without it, the
   script signs in to Cloudflare in your browser and creates the tunnel and DNS record.
@@ -26,7 +27,7 @@
 #>
 [CmdletBinding()]
 param(
-  [string]$Domain = "gemini.ebda3is.com",
+  [string]$Domain = "",
   [string]$InstallDir = "C:\GeminiApkBuilder",
   [int]$Port = 8080,
   [string]$TunnelToken = "",
@@ -91,6 +92,9 @@ if (-not $isAdmin -and -not $NoAutoStart) {
   Fail "Open PowerShell with 'Run as administrator' and run this script again."
 }
 if (-not [Environment]::Is64BitOperatingSystem) { Fail "64-bit Windows is required." }
+if (-not $Domain) {
+  Fail "Give your own domain, for example: -Domain gemini.yourdomain.com"
+}
 if ($Domain -notmatch '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$') {
   Fail "Domain must be a host name such as gemini.example.com (no https://, no path)."
 }

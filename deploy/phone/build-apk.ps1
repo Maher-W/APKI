@@ -11,11 +11,14 @@
   created on the first run. Back that folder up: every future version of the app
   must be signed with the same key, or Android refuses to install the update.
 
-    powershell -ExecutionPolicy Bypass -File .\deploy\phone\build-apk.ps1 -ServerDomain gemini.example.com
+    powershell -ExecutionPolicy Bypass -File .\deploy\phone\build-apk.ps1
+
+  -ServerDomain gemini.yourdomain.com is optional: it pre-fills that server address
+  in the app. Without it, people type their own server address on the Connect screen.
 #>
 [CmdletBinding()]
 param(
-  [string]$ServerDomain = "gemini.ebda3is.com",
+  [string]$ServerDomain = "",
   [string]$BuildDir = "C:\gab-phone-build",
   [string]$Output = ""
 )
