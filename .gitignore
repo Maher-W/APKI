@@ -48,3 +48,13 @@ Thumbs.db
 # Replit
 .cache/
 .local/
+
+# Secrets: settings files with keys, and Android signing keys
+.env
+.env.*
+*.env
+!*.example
+*.jks
+*.keystore
+signing.properties
+access-key.txt
