@@ -1,23 +1,56 @@
+import { copyFile, mkdir, stat } from "node:fs/promises";
+import path from "node:path";
 import type { Request, Response } from "express";
 import { and, count, desc, eq, gte, inArray } from "drizzle-orm";
 import { apkBuildsTable, db } from "@workspace/db";
 import { buildGuide, FRAMEWORK_ID, validateProject } from "./android-project";
 import { config, SERVER_VERSION } from "./config";
 import { logger } from "./logger";
-import { startQueuedBuilds } from "./native-android-builder";
+import { readBuildOutput, startQueuedBuilds } from "./native-android-builder";
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const DEFAULT_WAIT_SECONDS = 25;
 const MAX_WAIT_SECONDS = 55;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const SERVER_INSTRUCTIONS = `APK Builder compiles native Android apps (Kotlin with Jetpack Compose, or Java) into APK files that the user installs from the "Gemini APK Builder" app on their phone.
+const INSTALL_ON_PHONE = "open the Gemini APK Builder app on their phone, go to Builds, and tap Install";
+const INSTALL_LOCAL =
+  "install the APK file at apkFile: copy it to an Android phone and open it there, or with the phone connected over USB (USB debugging on) run adb install -r \"<apkFile>\"";
+
+function serverInstructions() {
+  return `APK Builder compiles native Android apps (Kotlin with Jetpack Compose, or Java) into APK files.
 Workflow:
 1. If unsure about available libraries or rules, call get_android_build_guide.
 2. Call submit_android_project with the complete source of the app.
 3. If the returned status is queued or building, call get_build_status with the buildId (waitSeconds 25) until it is succeeded or failed.
 4. If it failed, read errorMessage (compiler output), fix every reported problem, and call submit_android_project again with the full corrected project.
-5. When it succeeded, tell the user to open the Gemini APK Builder app on their phone, go to Builds, and tap Install.`;
+5. When it succeeded, tell the user to ${config.apkOutputDir ? INSTALL_LOCAL : INSTALL_ON_PHONE}.`;
+}
+
+/** File name for a copied APK: the app name (any language) plus the build id, safe on every OS. */
+function apkFileName(job: BuildRow) {
+  const name = job.name
+    .normalize("NFC")
+    .replace(/[^\p{L}\p{M}\p{N} _-]+/gu, "-")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 60);
+  return `${name || job.applicationId}-${job.id.slice(0, 8)}.apk`;
+}
+
+/** Local mode: copies a finished APK to APK_OUTPUT_DIR once and returns its path. */
+async function localApkFile(job: BuildRow) {
+  if (!config.apkOutputDir || job.status !== "succeeded" || !job.apkPath) return null;
+  const target = path.join(config.apkOutputDir, apkFileName(job));
+  const exists = await stat(target).then(() => true, () => false);
+  if (!exists) {
+    const output = await readBuildOutput(job.id, job.apkPath);
+    if (!output) return null;
+    await mkdir(config.apkOutputDir, { recursive: true });
+    await copyFile(output.filePath, target);
+  }
+  return target;
+}
 
 type BuildRow = typeof apkBuildsTable.$inferSelect;
 
@@ -37,17 +70,20 @@ export function summarizeBuild(job: BuildRow) {
   };
 }
 
-function buildForModel(job: BuildRow) {
+async function buildForModel(job: BuildRow) {
   const summary = summarizeBuild(job);
+  const apkFile = summary.apkAvailable ? await localApkFile(job) : null;
   const nextStep =
     job.status === "succeeded"
-      ? summary.apkAvailable
-        ? "The APK is ready. Tell the user to open the Gemini APK Builder app on their phone, go to Builds, and tap Install."
-        : "The build succeeded but the APK file has expired. Submit the project again to rebuild it."
+      ? apkFile
+        ? `The APK is ready at ${apkFile}. Tell the user to ${INSTALL_LOCAL.replace("<apkFile>", () => apkFile)}.`
+        : summary.apkAvailable
+          ? `The APK is ready. Tell the user to ${INSTALL_ON_PHONE}.`
+          : "The build succeeded but the APK file has expired. Submit the project again to rebuild it."
       : job.status === "failed"
         ? "The build failed. Fix every problem in errorMessage and call submit_android_project again with the complete corrected project."
         : `The build is ${job.status}. Call get_build_status with buildId ${job.id} and waitSeconds ${DEFAULT_WAIT_SECONDS}.`;
-  return { ...summary, nextStep };
+  return { ...summary, ...(apkFile ? { apkFile } : {}), nextStep };
 }
 
 const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
@@ -271,7 +307,7 @@ async function callTool(sessionId: string, name: unknown, args: Record<string, u
     const created = await createBuild(sessionId, args);
     if ("error" in created) return { result: { error: created.error }, isError: true };
     const finished = await waitForBuild(sessionId, created.job, waitSeconds(args.waitSeconds));
-    return { result: buildForModel(finished) };
+    return { result: await buildForModel(finished) };
   }
   if (name === "get_build_status") {
     if (typeof args.buildId !== "string" || !UUID_PATTERN.test(args.buildId)) {
@@ -279,7 +315,7 @@ async function callTool(sessionId: string, name: unknown, args: Record<string, u
     }
     const job = await loadBuild(sessionId, args.buildId);
     if (!job) return { result: { error: "Build not found for this phone." }, isError: true };
-    return { result: buildForModel(await waitForBuild(sessionId, job, waitSeconds(args.waitSeconds))) };
+    return { result: await buildForModel(await waitForBuild(sessionId, job, waitSeconds(args.waitSeconds))) };
   }
   if (name === "list_builds") {
     const jobs = await db
@@ -312,7 +348,7 @@ async function handleMessage(message: unknown, sessionId: string) {
         protocolVersion: SUPPORTED_PROTOCOL_VERSIONS.includes(requested) ? requested : SUPPORTED_PROTOCOL_VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: "gemini-apk-builder", title: "Gemini APK Builder", version: SERVER_VERSION },
-        instructions: SERVER_INSTRUCTIONS,
+        instructions: serverInstructions(),
       });
     }
     case "ping":

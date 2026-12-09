@@ -85,6 +85,10 @@ export const config = {
   dataDir,
   buildRoot: path.join(dataDir, "builds"),
   apkRoot: path.join(dataDir, "apks"),
+  // Local mode, used by local/apk-builder-mcp.mjs for AI coding tools on this computer:
+  // finished APKs are copied here and the tools return the file path instead of
+  // pointing to the phone app.
+  apkOutputDir: setting("APK_OUTPUT_DIR") ? path.resolve(setting("APK_OUTPUT_DIR")) : null,
   // Without a key, anyone who can reach the server could pair a phone and use the
   // builder, so production refuses new phone connections until a key is set.
   serverAccessKey,

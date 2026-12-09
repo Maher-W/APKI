@@ -12,6 +12,7 @@ Ask Gemini (or Claude/ChatGPT) for an Android app; a self-hosted server compiles
 - Try on a laptop: `deploy/windows/try-local.ps1` (temporary trycloudflare.com HTTPS address; `-LocalOnly` for none)
 - Deploy: `deploy/windows/install.ps1` (Windows + Cloudflare Tunnel) or `deploy/self-host/README.md` (Linux)
 - Phone APK: `deploy/phone/build-apk.ps1`
+- AI tools on this computer (Claude Code, OpenCode, Antigravity, Gemini CLI, Codex): `node local/setup.mjs --add <tool>` (stdio connector `local/apk-builder-mcp.mjs`); test with `pnpm --filter @workspace/scripts run local-test`
 
 ## Stack
 

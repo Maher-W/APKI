@@ -20,6 +20,7 @@ Gemini APK Builder is an Expo phone app paired with a self-hosted HTTPS MCP/API 
 - **API to database**: parameterized Drizzle queries over embedded PGlite or PostgreSQL.
 - **API to Android toolchain**: generated source is compiled as application code but cannot change the build. The server writes the Gradle files and the manifest, and Gradle runs with an allowlisted environment that excludes server secrets.
 - **Build output to phone**: downloads require the owning session token, and Android Package Installer asks the user before installing.
+- **Local connector (`local/apk-builder-mcp.mjs`)**: an AI tool on the same computer starts it over stdio. It runs the server on `127.0.0.1` only, with a random access key and a session token kept in the user's data folder (`APK_BUILDER_HOME`), and forwards MCP messages to the token endpoint. A lock file makes sure only one server opens the database. In this mode (`APK_OUTPUT_DIR` set), finished APKs are copied to the output folder and the tools return the file path.
 
 ## Scan Anchors
 
@@ -27,6 +28,7 @@ Gemini APK Builder is an Expo phone app paired with a self-hosted HTTPS MCP/API 
 - Highest-risk code: `src/routes/oauth.ts`, `src/routes/mcp.ts`, `src/lib/mcp-protocol.ts`, `src/lib/android-project.ts` (input validation and manifest), and `src/lib/native-android-builder.ts`.
 - Public endpoints: health/server-info, OAuth metadata, `POST /oauth/register` (rate-limited, redirect hosts allowlisted), and `GET/POST /oauth/authorize` (pairing-code attempts rate-limited per IP and globally).
 - Mobile client: `artifacts/gemini-apk-builder`. The mockup sandbox is development-only.
+- Local connector and setup: `local/apk-builder-mcp.mjs`, `local/setup.mjs` (downloads Java 17 from Adoptium and checks its SHA-256).
 
 ## Threat Categories
 
